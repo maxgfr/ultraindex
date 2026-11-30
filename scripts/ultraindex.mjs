@@ -29292,7 +29292,7 @@ ${HELP}`);
 init_text();
 
 // src/types.ts
-var VERSION = "7.16.4";
+var VERSION = "7.16.5";
 var SCHEMA_VERSION2 = 5;
 
 // src/build.ts
