@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [7.16.7](https://github.com/maxgfr/ultraindex/compare/v7.16.6...v7.16.7) (2026-12-03)
+
+
+### Bug Fixes
+
+* **engine:** update shared engines and maintenance tool ([6d79902](https://github.com/maxgfr/ultraindex/commit/6d799023fa7d4704b4b8fb5d4ba667eda1b4b63c))
+
 ## [7.16.6](https://github.com/maxgfr/ultraindex/compare/v7.16.5...v7.16.6) (2026-12-02)
 
 
