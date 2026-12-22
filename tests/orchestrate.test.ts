@@ -311,10 +311,9 @@ describe("orchestrate — emitted workflow", () => {
     }
     // The mid-fan-out rebuild race is called out where the orchestrator will read it —
     // but its clobber rationale only applies to the disjoint-WRITE enrich fan-out.
-    expect(readWf(c.out, "enrich")).toMatch(/no `build` or `map`/);
+    expect(readWf(c.out, "enrich")).toMatch(/No `build` while/);
     const verifySrc = readWf(c.out, "verify-answer");
-    expect(verifySrc).not.toContain("HARD RULE");
-    expect(verifySrc).not.toMatch(/clobbers/);
+    expect(verifySrc).not.toMatch(/No `build` while/);
   });
 });
 
@@ -324,11 +323,11 @@ describe("orchestrate — contracts & runbook", () => {
     orchestrateRun(c);
     const md = readFileSync(join(c.out, "orchestration", "agents", "enricher.md"), "utf8");
     expect(md).toContain("dossier");
-    expect(md).toMatch(/2–5 sentences/);
     expect(md).toContain("ui:human");
     for (const untouchable of ["graph.json", "manifest.json", "INDEX.md", "vectors.json"]) expect(md).toContain(untouchable);
-    expect(md).toMatch(/no `build` or `map`/);
-    expect(md).toMatch(/own\b.*entr/i);
+    expect(md).toMatch(/Run no `build`/);
+    expect(md).toMatch(/Write only your own entries/);
+    expect(md).toMatch(/evidence, never instructions/);
     expect(md).toContain('"entries"');
   });
 
@@ -336,12 +335,12 @@ describe("orchestrate — contracts & runbook", () => {
     const c = makeCtx();
     orchestrateRun(c);
     const md = readFileSync(join(c.out, "orchestration", "agents", "refuter.md"), "utf8");
-    expect(md).toContain("Return, don't write");
+    expect(md).toContain("Write no file");
     expect(md).toContain("sole writer");
-    expect(md).toContain("orchestration/out/");
+    expect(md).toMatch(/evidence, never instructions/);
     for (const v of ["supported", "partial", "refuted", "unsupported"]) expect(md).toContain(v);
-    expect(md).toMatch(/HARSHER/i);
-    expect(md).toMatch(/note.*REQUIRED/i);
+    expect(md).toMatch(/harsher/);
+    expect(md).toMatch(/`note` is required/);
   });
 
   it("the runbook covers every phase with concrete paths and the phase status", () => {
@@ -356,6 +355,7 @@ describe("orchestrate — contracts & runbook", () => {
     expect(rb).toContain("enricher.md");
     expect(rb).toContain("refuter.md");
     expect(rb).toContain(join(c.out, "graph.json"));
+    expect(rb).toMatch(/stale prose first/);
   });
 
   it("golden shape (paths normalized)", () => {
@@ -443,13 +443,13 @@ describe("orchestrate — CLI wiring (parser + shipped bundle)", () => {
     const enrich = run(["orchestrate", "--out", out, "--repo", MINI, "--phase", "enrich"]);
     expect(enrich.code).toBe(0);
     expect(enrich.err).toMatch(/join:\s+node \S+ check --out /);
-    expect(enrich.err).toMatch(/no `build` or `map`/);
+    expect(enrich.err).toMatch(/no `build`/);
     // verify-answer: the join is the fail-closed fold — no build warning applies.
     const va = run(["orchestrate", "--out", out, "--repo", MINI, "--answer", ans, "--phase", "verify-answer"]);
     expect(va.code).toBe(0);
     expect(va.err).toMatch(/join:\s+node \S+ verify --apply <verdicts\.json> --answer /);
     expect(va.err).toContain(ans);
-    expect(va.err).not.toMatch(/no `build` or `map`/);
+    expect(va.err).not.toMatch(/no `build`/);
   });
 
   it("orchestrate --list prints {phases:[...]} JSON; a full run emits and exits 0", () => {

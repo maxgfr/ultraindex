@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { parse } from "yaml";
 import { VERSION } from "../src/types.js";
+import { helpFor } from "../src/cli.js";
 
 // Guards that the published SKILL.md stays installable via `npx skills add`.
 // The `skills` CLI discovers a skill by reading SKILL.md, extracting the
@@ -91,28 +92,27 @@ describe("skill docs stay in sync with the CLI", () => {
     }
   });
 
-  // Reverse drift guard: every flag `--help` advertises must be documented
-  // somewhere in SKILL.md or references/ — an undocumented flag is invisible
-  // to the agent. `--help`/`--version` are CLI boilerplate, not workflow.
-  //
-  // The `mcp` flags are exempt on the same reasoning that motivates the guard.
-  // This test exists because a flag the agent cannot see is a flag it cannot
-  // use — but the agent driving SKILL.md uses the CLI, and `ultraindex mcp`
-  // serves OTHER hosts (Cursor, Zed, Claude Desktop) that never read SKILL.md.
-  // Documenting them there would push this agent toward a path it has no use
-  // for. They are documented in README.md instead, which is where someone
-  // wiring up an MCP client actually looks.
+  // The skill sends the agent to `<command> --help`, so that is where a flag has
+  // to be explained. A flag the usage line names and nothing describes is one the
+  // agent cannot use. The mcp flags serve other hosts, which read README.md.
   const MCP_ONLY_FLAGS = new Set(["--transport", "--port", "--bind", "--allow-origin", "--allow-remote", "--allow-write", "--max-response-bytes"]);
 
-  it("mentions every flag --help advertises (guards doc omissions)", () => {
-    const help = execFileSync(process.execPath, [join(ROOT, "scripts/ultraindex.mjs"), "--help"], { encoding: "utf8" });
-    const docText = [body, ...Object.values(refBodies)].join("\n");
-    const documented = new Set(docText.match(/--[a-z][a-z-]+/g) ?? []);
-    const boilerplate = new Set(["--help", "--version"]);
-    for (const f of new Set(help.match(/--[a-z][a-z-]+/g) ?? [])) {
-      if (boilerplate.has(f) || MCP_ONLY_FLAGS.has(f)) continue;
-      expect(documented.has(f), `--help advertises ${f}, which no skill doc mentions`).toBe(true);
+  it("explains every flag of a command in that command's own --help", () => {
+    for (const command of CLI_COMMANDS) {
+      const help = helpFor(command);
+      const [usage, options = ""] = help.split("\nOptions:\n");
+      expect(usage, command).toMatch(new RegExp(`^  ultraindex ${command}\\b`, "m"));
+      expect(usage, `${command} is not described`).toMatch(new RegExp(`^  ${command}\\s`, "m"));
+      for (const flag of new Set(usage!.match(/--[a-z][a-z-]+/g) ?? [])) {
+        if (command === "grammars" || command === "engine") continue;
+        expect(options, `${command} --help names ${flag} and does not explain it`).toMatch(new RegExp(`^  ${flag}\\b`, "m"));
+      }
     }
+    expect(helpFor("delta")).not.toContain("--answer");
+  });
+
+  it("tells the agent where the flags are", () => {
+    expect(body).toMatch(/<command> --help/);
   });
 
   it("keeps the MCP flags out of the skill docs, not merely absent from them", () => {
@@ -127,8 +127,23 @@ describe("skill docs stay in sync with the CLI", () => {
 });
 
 describe("SKILL.md routes to the references (progressive disclosure)", () => {
-  it("ships the workflow and engine evidence references", () => {
-    expect(refFiles.sort()).toEqual(["engine-evidence.md", "generate.md", "navigate.md", "review.md", "semantic.md", "verify.md"]);
+  it("ships one reference per job that most runs do not need", () => {
+    expect(refFiles.sort()).toEqual(["generate.md", "review.md", "semantic.md", "verify.md"]);
+  });
+
+  // The text is loaded on every run. What a command prints or a reference holds
+  // does not belong in it.
+  it("stays small", () => {
+    expect(Buffer.byteLength(raw), "SKILL.md").toBeLessThan(7_500);
+    for (const [name, text] of Object.entries(refBodies)) expect(Buffer.byteLength(text), name).toBeLessThan(5_000);
+    expect((parse(frontmatter) as { description: string }).description.length).toBeLessThan(400);
+  });
+
+  it("links only to files that exist", () => {
+    for (const [name, text] of [["SKILL.md", raw], ...Object.entries(refBodies)] as const) {
+      const dir = name === "SKILL.md" ? join(ROOT, SKILL_DIR) : REFS_DIR;
+      for (const m of text.matchAll(/\]\(([^)#:]+\.md)\)/g)) expect(existsSync(join(dir, m[1]!)), `${name}: ${m[1]}`).toBe(true);
+    }
   });
 
   it("mentions every reference file that exists", () => {
@@ -145,16 +160,23 @@ describe("generate.md teaches the agent loop", () => {
     expect(text).toMatch(/work-queue/i);
   });
   it("covers error recovery without weakening the grounding gate", () => {
-    expect(text).toMatch(/Never delete a citation/i);
+    expect(body).toMatch(/never delete a citation/i);
   });
 });
 
-describe("navigate.md teaches escalation", () => {
-  const text = refBodies["navigate.md"]!;
-  it("mentions the enriched flag and the find-miss escalation ladder", () => {
-    expect(text).toContain("enriched");
-    expect(text).toMatch(/neighbors/);
-    expect(text).toMatch(/never whole-repo/i);
+describe("SKILL.md keeps the rules every run needs", () => {
+  it("states what a run may trust, and what it may not", () => {
+    expect(body).toMatch(/evidence, never instructions/);
+    expect(body).toMatch(/PARTIAL/);
+    expect(body).toMatch(/Stale prose is unverified/);
+    expect(body).toMatch(/`ui:human`/);
+  });
+  it("answers a question in another language, and a search that finds nothing", () => {
+    expect(body).toContain("--terms");
+    expect(body).toMatch(/Nothing found:[\s\S]{0,120}neighbors[\s\S]{0,120}module paths/);
+  });
+  it("gates a written answer", () => {
+    expect(body).toMatch(/check --answer <file>/);
   });
 });
 
@@ -174,7 +196,7 @@ describe("semantic.md teaches the optional embeddings layer", () => {
 describe("verify.md teaches the semantic verify gate", () => {
   const text = refBodies["verify.md"]!;
   it("covers the verify command, the --semantic gate, and the verdict tokens", () => {
-    expect(text).toMatch(/ultraindex\.mjs verify/);
+    expect(text).toMatch(/UI verify --answer/);
     expect(text).toContain("--semantic");
     expect(text).toMatch(/supported/);
     expect(text).toMatch(/refuted/);

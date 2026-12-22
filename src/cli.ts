@@ -16,7 +16,7 @@ import { runStatus } from "./status.js";
 import { runCheck, checkAnswer } from "./check.js";
 import { runVerify, applyVerdicts, formatVerifyReport, VERIFY_MAX } from "./verify.js";
 import { runDossier, runAsk } from "./explain.js";
-import { BATCH_SIZE, listPhases, orchestrateRun } from "./orchestrate.js";
+import { listPhases, orchestrateRun } from "./orchestrate.js";
 import { phaseSpec } from "./orchestrate-templates.js";
 import { hiddenFromCache, indexedRepo, indexExists, loadGraph, loadManifest } from "./store.js";
 import type { Manifest } from "./types.js";
@@ -75,7 +75,8 @@ Commands:
   map        Print INDEX.md (the map) or one module's entry. With --json, emit
              the module table (slug, path, tier, degree, summary) for parsing.
   status     Show enrichment progress and the suggested order to enrich next —
-             unenriched first, foundations/features before tail, hubs first.
+             stale prose first, then never written, most connected first, tests
+             and examples last.
   dossier    Print a grounding packet for a module (its real key source + graph
              neighbours) so you can write a cited business analysis into its entry.
   ask        Assemble grounded evidence for a question (real source of the
@@ -105,6 +106,8 @@ Commands:
              the deterministic code view, and this is the door to all of it
              without a hand-written wrapper per analytic.
              \`ultraindex engine --help\` lists what the engine offers.
+  mcp        Serve the index to an MCP client, over stdio or local HTTP. The tools
+             that write (build, embed) are offered only with --allow-write.
 
 Options:
   --repo <dir>      Repo to index / check / read source from  (default: .); on
@@ -178,6 +181,29 @@ Grounding:
   [path:start-end]. \`check\` (encyclopedia prose) and \`check --answer\` fail if a
   citation does not resolve to a real file/line — the anti-hallucination guard.
 `;
+
+/**
+ * The part of HELP that concerns one command: its usage, what it does, its flags.
+ * Cut out of HELP rather than written twice, so the two cannot disagree.
+ */
+export function helpFor(command: string): string {
+  const lines = HELP.split("\n");
+  const usage = lines.filter((l) => new RegExp(`^  ultraindex ${command}\\b`).test(l));
+  const flags = new Set(usage.join(" ").match(/--[a-z][a-z-]+/g) ?? []);
+  /** Indented entries of one section, continuation lines included. */
+  const entries = (section: string): string[] => {
+    const from = lines.indexOf(section) + 1;
+    const out: string[] = [];
+    for (const line of lines.slice(from, lines.indexOf("", from))) {
+      if (/^  \S/.test(line)) out.push(line);
+      else out[out.length - 1] += `\n${line}`;
+    }
+    return out;
+  };
+  const about = entries("Commands:").filter((e) => e.slice(2).split(/\s/)[0] === command);
+  const options = entries("Options:").filter((e) => flags.has(e.trim().split(/\s/)[0]!));
+  return ["Usage:", ...usage, "", ...about, ...(options.length ? ["", "Options:", ...options] : []), ""].join("\n");
+}
 
 const COMMANDS = new Set(["build", "find", "embed", "neighbors", "symbols", "impact", "delta", "map", "status", "dossier", "ask", "check", "verify", "orchestrate", "grammars", "engine", "mcp"]);
 export const VALUE_FLAGS = new Set([
@@ -322,7 +348,7 @@ export function parseArgs(argv: string[]): Parsed {
   for (let i = 1; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "-h" || arg === "--help") {
-      process.stdout.write(HELP);
+      process.stdout.write(helpFor(command));
       process.exit(0);
     }
     if (arg === "-v" || arg === "--version") {
@@ -912,21 +938,20 @@ function cmdOrchestrate(p: Parsed): void {
       const spec = phaseSpec(ph.name);
       const items = ph.name === "enrich" ? "module slugs in `status --json` queue order" : "1-based positions in the worklist's pairs[]";
       lines.push(
-        `  dispatch: any host with subagents — one subagent per batch of ≤${BATCH_SIZE} (${ph.items} item(s) → ` +
-          `${Math.ceil(ph.items / BATCH_SIZE)} subagent(s)), each following ${join(out, "orchestration", "agents", `${spec.role}.md`)} ` +
-          `with ITEMS=<batch> (${items}) and WORKLIST=${ph.worklist}`,
+        `  dispatch: ${ph.items} item(s) to share between subagents, each following ${join(out, "orchestration", "agents", `${spec.role}.md`)} ` +
+          `with ITEMS=<its share> (${items}) and WORKLIST=${ph.worklist}`,
       );
       lines.push(
         `  join:     ${spec.joinHint(ctx, ph)}` +
           (ph.name === "enrich"
-            ? ` — after all agents return; no \`build\` or \`map\` while they run`
+            ? ` — after all agents return; no \`build\` while they run`
             : ` — fold the agents' returned fragments into <verdicts.json> first`),
       );
-      lines.push(`  optional: Claude Code — Workflow({ scriptPath: ${JSON.stringify(w)} }) runs the same fan-out in one call`);
+      lines.push(`  or, on a host with a Workflow tool: Workflow({ scriptPath: ${JSON.stringify(w)} })`);
     }
-    lines.push(`  solo:     no subagents? follow ${join(out, "orchestration", "RUNBOOK.md")} sequentially (the eco path)`);
+    lines.push(`  solo:     follow ${join(out, "orchestration", "RUNBOOK.md")}`);
   } else {
-    lines.push(`  next:     follow ${join(out, "orchestration", "RUNBOOK.md")} sequentially (the eco path)`);
+    lines.push(`  next:     follow ${join(out, "orchestration", "RUNBOOK.md")}`);
   }
   process.stderr.write(lines.join("\n") + "\n");
 }

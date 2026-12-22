@@ -234,7 +234,7 @@ the code view, you own the business view, and every claim cites `[file:line]`.
 
 ### Resources — the skill's own documentation
 
-`SKILL.md` and all five `references/*.md` are served under `skill://`, read off
+`SKILL.md` and every `references/*.md` are served under `skill://`, read off
 disk at request time — so a documentation fix reaches every client without a
 rebuild. A build installed without its payload still serves every tool, with an
 empty resource list.
@@ -308,10 +308,12 @@ ultraindex mcp     [--transport stdio|http] [--repo <dir>] [--allow-write] [--ma
 
 - **build** — scan + (re)write the index. Idempotent: regenerates the code view
   and graph, **preserves** your enriched prose (matched by region key even across
-  module renames; truly-removed modules' prose is kept under `encyclopedia/_orphaned/`).
+  module and directory renames; a removed module's prose is kept under
+  `encyclopedia/_orphaned/`, and put back if the module returns).
   **Incremental**: a rebuild reuses the extraction of files whose content is
   unchanged (`--no-cache` forces a full re-extract). `--max-files` bounds the
-  scan and the build **warns** (never silently truncates) when the cap is hit.
+  scan; `build`, `check` and `find` then say the index is **PARTIAL**, and so
+  does `INDEX.md`. Filters are not remembered: repeat them when rebuilding.
 - **find** — rank modules for a task and print the **exact files to open**.
   Lexical by default (identifier splitting, light stemming, code-domain
   synonyms, **IDF** term weighting), over the index's metadata and, through the

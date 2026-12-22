@@ -150,7 +150,7 @@ describe("navigate workflow (shipped CLI)", () => {
 
   // REGRESSION: the docs once claimed any [text](path) form is ignored. The engine
   // intentionally counts a PATH-LIKE bracket even when a "(" follows it, and drops a
-  // markdown link only when its bracket text is not a path. navigate.md now says so.
+  // markdown link only when its bracket text is not a path. SKILL.md says "bare brackets".
   it("a path-like bracket counts even if (…) follows; a non-path markdown link does not", () => {
     const dir = index();
     const ans = join(dirname(dir), "ANSWER.md");
