@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [7.16.16](https://github.com/maxgfr/ultraindex/compare/v7.16.15...v7.16.16) (2026-12-22)
+
+
+### Bug Fixes
+
+* replace only what the tool wrote, and verify only what was judged ([e2ea41c](https://github.com/maxgfr/ultraindex/commit/e2ea41cc2b5bb4d08c406fffd5c7a54eb40503bf))
+
 ## [7.16.15](https://github.com/maxgfr/ultraindex/compare/v7.16.14...v7.16.15) (2026-12-22)
 
 
