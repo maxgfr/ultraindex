@@ -37,7 +37,10 @@ export function buildManifest(
     // Rename-aware lookup: prose that migrated from a predecessor inherits that
     // predecessor's source pointer, so a rename cannot launder staleness.
     const from = sync.migrations[m.slug];
-    const prevMod = prev?.modules[m.slug] ?? (from ? prev?.modules[from] : undefined);
+    const restored = sync.restored.includes(m.slug);
+    const prevMod: { prose?: ProseState } | undefined = restored
+      ? { prose: prev?.orphanedProse?.[m.slug] }
+      : (prev?.modules[m.slug] ?? (from ? prev?.modules[from] : undefined));
     const digest = sync.proseDigests[m.slug];
     if (digest) {
       // The digest is unchanged ⇒ nobody touched the prose ⇒ keep pointing at
@@ -55,7 +58,8 @@ export function buildManifest(
       // also fires on ordinary first enrichment, where stamping current source
       // IS correct, and a warning on every healthy first build is one people
       // learn to ignore.
-      const unearned = carried === undefined && prev === undefined;
+      // Restored prose without its record is in the same position.
+      const unearned = carried === undefined && (prev === undefined || restored);
       // Carry the flag with the pointer; a revision (digest moved) earns a fresh
       // stamp and clears it.
       const keepFlag = carried !== undefined && priorProse?.baselined === true;
@@ -81,6 +85,12 @@ export function buildManifest(
       entry.prose = prevMod.prose;
     }
     modules[m.slug] = entry;
+  }
+
+  const orphanedProse: Record<string, ProseState> = {};
+  for (const slug of sync.orphaned) {
+    const prose = prev?.modules[slug]?.prose ?? prev?.orphanedProse?.[slug];
+    if (prose && !modules[slug]) orphanedProse[slug] = prose;
   }
 
   // Navigation communities: community-id string → sorted member slugs. Recorded so
@@ -116,6 +126,7 @@ export function buildManifest(
     fileHashes: sortedRecord(fileHashes),
     modules: sortedRecord(modules),
     orphaned: sync.orphaned.slice().sort(byStr),
+    ...(Object.keys(orphanedProse).length ? { orphanedProse: sortedRecord(orphanedProse) } : {}),
     notes: [...extraNotes, ...sync.notes],
     ...(Object.keys(communities).length ? { communities: sortedRecord(communities) } : {}),
     ...(Object.keys(scanFilters!).length ? { scan: scanFilters } : {}),

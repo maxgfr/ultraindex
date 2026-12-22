@@ -85,7 +85,10 @@ export interface Manifest {
   // `prose` is OPTIONAL/additive: its absence means prose freshness has not been
   // baselined for that module yet, never that the prose is fresh.
   modules: Record<string, { members: string[]; humanKeys: string[]; prose?: ProseState }>;
-  orphaned: string[]; // module slugs whose prose was moved to _orphaned/
+  orphaned: string[]; // entries waiting in encyclopedia/_orphaned/
+  // The source state an orphaned entry was written against, so prose restored
+  // when its module comes back is judged against that and not against today.
+  orphanedProse?: Record<string, ProseState>;
   notes: string[]; // merge conflicts and other build-time warnings
   // Navigation communities from the last build: community-id string → sorted
   // member slugs. OPTIONAL/additive; the next build reads it to keep community ids
@@ -124,6 +127,8 @@ export interface BuildOptions {
 export interface ExtractionCache {
   schemaVersion: number;
   extractorVersion: number;
+  // Tree-sitter grammars loaded when these records were extracted.
+  grammars?: string[];
   // `size`/`mtimeMs` are the stat fastpath's key: on the next build a file (docs
   // included) whose size AND mtime both match its cache entry reuses `record`
   // without being read or hashed. OPTIONAL/additive — a cache written before the fastpath (or an

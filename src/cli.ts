@@ -18,7 +18,9 @@ import { runVerify, applyVerdicts, formatVerifyReport, VERIFY_MAX } from "./veri
 import { runDossier, runAsk } from "./explain.js";
 import { BATCH_SIZE, listPhases, orchestrateRun } from "./orchestrate.js";
 import { phaseSpec } from "./orchestrate-templates.js";
-import { indexExists, loadGraph, loadManifest } from "./store.js";
+import { hiddenFromCache, indexedRepo, indexExists, loadGraph, loadManifest } from "./store.js";
+import type { Manifest } from "./types.js";
+import { coverageNotes } from "./coverage.js";
 import { runStdioServer } from "./mcp/stdio.js";
 import { startHttpServer } from "./mcp/http.js";
 import { ensureGrammars, allGrammarKeys, runCli, resolveGrammarsTier } from "./engine.js";
@@ -50,8 +52,10 @@ Usage:
 
 Commands:
   build      Scan the repo and (re)write the layered index to --out (default
-             <repo>/.ultraindex). Idempotent: refreshes generated sections,
-             preserves your enriched prose.
+             <repo>/.ultraindex, or docs/ultraindex when the index is already
+             there). Idempotent: refreshes generated sections, preserves your
+             enriched prose. Filters are not remembered: repeat --include,
+             --exclude, --max-files or --max-bytes on every rebuild.
   find       Rank modules for a task and print the exact files to open. Hybrid
              (lexical + semantic) when vectors.json exists; pure lexical otherwise.
   embed      Build/refresh vectors.json: embed each module through the engine's
@@ -368,18 +372,19 @@ function resolveOut(p: Parsed, base: string): string {
   return dotted;
 }
 
-// Repo root for read commands: explicit --repo wins; else the absolute root the
-// index recorded at build time (so an out-of-tree index still finds its source);
-// else cwd. Without this, dossier/ask/check silently read the wrong directory.
+// Repo root for read commands: explicit --repo wins; else the repo the index
+// describes (indexedRepo); else cwd. Without this, dossier/ask/check silently read the wrong directory.
 function resolveRepoRoot(p: Parsed, out: string): string {
   if (p.values.repo) return resolve(p.values.repo);
-  return loadManifest(out)?.repo ?? resolve(".");
+  return indexedRepo(out) ?? resolve(".");
 }
 
 async function cmdBuild(p: Parsed): Promise<void> {
   const repo = resolve(p.values.repo ?? ".");
   if (!existsSync(repo)) fail(`repo not found: ${repo}`);
-  const out = p.values.out ? resolve(p.values.out) : join(repo, ".ultraindex");
+  // Same default as every other command: a repo that keeps its index in
+  // docs/ultraindex is refreshed there, not shadowed by a second, prose-less one.
+  const out = resolveOut(p, repo);
   const maxBytes = p.values["max-bytes"] ? Number(p.values["max-bytes"]) : undefined;
   if (maxBytes !== undefined && (!Number.isFinite(maxBytes) || maxBytes <= 0)) fail("invalid --max-bytes");
   const maxFiles = p.values["max-files"] ? Number(p.values["max-files"]) : undefined;
@@ -458,7 +463,7 @@ async function cmdBuild(p: Parsed): Promise<void> {
     `  modules:  ${graph.modules.length} · links: ${graph.fileEdges.length}${dangling ? ` · dangling: ${dangling}` : ""}`,
     // Omitted on a repo with no call edges — no point flagging a zero.
     ...(calls.total ? [`  calls:    ${calls.total} (${calls.extracted} extracted · ${calls.inferred} inferred)`] : []),
-    ...(capped ? [`  WARNING:  scan hit --max-files — the index is partial; raise --max-files to index the whole repo`] : []),
+    ...coverageNotes(manifest).map((n) => `  WARNING:  ${n}`),
     ...(manifest.orphaned.length ? [`  orphaned: ${manifest.orphaned.length} (see encyclopedia/_orphaned/)`] : []),
     ...(manifest.notes.length ? [`  notes:    ${manifest.notes.length} (see manifest.json)`] : []),
     `  next:     enrich encyclopedia/*.md (ui:human regions), then \`ultraindex check\``,
@@ -753,6 +758,18 @@ async function cmdAsk(p: Parsed): Promise<void> {
   process.stdout.write(res.content);
 }
 
+// `build` does not remember its filters, so the advice to rebuild repeats them:
+// a bare rebuild of a filtered index would quietly index everything.
+function filterFlags(scan: Manifest["scan"]): string {
+  return [
+    scan?.include ? ` --include "${scan.include.join(",")}"` : "",
+    scan?.exclude ? ` --exclude "${scan.exclude.join(",")}"` : "",
+    scan?.maxBytes ? ` --max-bytes ${scan.maxBytes}` : "",
+    scan?.maxFiles ? ` --max-files ${scan.maxFiles}` : "",
+    scan?.gitignore === false ? " --no-gitignore" : "",
+  ].join("");
+}
+
 function cmdCheck(p: Parsed): void {
   if (p.bools.has("complete") && !p.values.answer) fail("--complete requires --answer <file>");
   const out = resolveOut(p, resolve(p.values.repo ?? "."));
@@ -789,7 +806,8 @@ function cmdCheck(p: Parsed): void {
     const lines: string[] = [];
     const proseBlocks = p.bools.has("prose") && res.proseStale.length > 0;
     const status = res.errors.length || proseBlocks ? "BROKEN" : res.stale ? "STALE" : "FRESH";
-    lines.push(`ultraindex: index is ${status} (${out})`);
+    const partial = res.warnings.some((w) => w.includes("PARTIAL"));
+    lines.push(`ultraindex: index is ${status}${partial ? ", PARTIAL" : ""} (${out})`);
     if (res.changed.length) lines.push(`  changed:  ${res.changed.length} — ${res.changed.slice(0, 8).join(", ")}${res.changed.length > 8 ? " …" : ""}`);
     if (res.added.length) lines.push(`  added:    ${res.added.length} — ${res.added.slice(0, 8).join(", ")}${res.added.length > 8 ? " …" : ""}`);
     if (res.removed.length) lines.push(`  removed:  ${res.removed.length} — ${res.removed.slice(0, 8).join(", ")}${res.removed.length > 8 ? " …" : ""}`);
@@ -806,7 +824,10 @@ function cmdCheck(p: Parsed): void {
       if (res.proseStale.length > 8) lines.push(`              …and ${res.proseStale.length - 8} more`);
     }
     for (const w of res.warnings) lines.push(`  warning:  ${w}`);
-    if (res.stale) lines.push(`  fix:      re-run \`ultraindex build\` to refresh`);
+    if (res.stale) {
+      const hidden = hiddenFromCache(out, repo, res.changed).length > 0;
+      lines.push(`  fix:      re-run \`ultraindex build${filterFlags(loadManifest(out)?.scan)}${hidden ? " --full-hash" : ""}\` to refresh`);
+    }
     if (res.proseStale.length) {
       lines.push(`  re-enrich: \`ultraindex dossier <slug>\`, revise the prose, then \`check\``);
     }

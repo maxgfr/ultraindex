@@ -34,7 +34,8 @@ export function gatherEvidence(repo: string, rels: string[], headLines = HEAD_LI
       rel,
       lines: lines.length,
       exported,
-      head: lines.slice(0, headLines).join("\n"),
+      // Numbered, so a `[file:line]` citation is read off rather than counted.
+    head: lines.slice(0, headLines).map((l, i) => `${i + 1}\t${l}`).join("\n"),
       headTo: Math.min(lines.length, headLines),
     });
   }

@@ -79,17 +79,17 @@ export interface CitationCheck {
 }
 
 // Validate citations against the index's file/line table. A token with a slash
-// is treated as an intended repo-path citation and MUST resolve; a slash-less
-// token that doesn't resolve is treated as prose (e.g. `[Node.js]`) and ignored,
-// so ordinary writing doesn't trip the gate.
+// or a line number is an intended citation and MUST resolve — `[server.ts:42]`
+// names a line of a root file, not a product. A bare token that doesn't resolve
+// is prose (e.g. `[Node.js]`) and ignored, so ordinary writing doesn't trip the gate.
 export function checkCitations(text: string, fileLines: Map<string, number>): CitationCheck {
   const resolved: Citation[] = [];
   const unresolved: { citation: Citation; reason: string }[] = [];
   for (const c of parseCitations(text)) {
     const lines = fileLines.get(c.path);
     if (lines === undefined) {
-      if (c.path.includes("/")) unresolved.push({ citation: c, reason: "no such file in the index" });
-      continue; // slash-less non-resolving token → prose, ignore
+      if (c.path.includes("/") || (c.start !== undefined && /\.[A-Za-z][A-Za-z0-9]*$/.test(c.path))) unresolved.push({ citation: c, reason: "no such file in the index" });
+      continue; // bare non-resolving token → prose, ignore
     }
     if (c.start !== undefined && (c.start < 1 || c.start > lines)) {
       unresolved.push({ citation: c, reason: `line ${c.start} out of range (1-${lines})` });

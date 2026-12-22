@@ -41,8 +41,10 @@ export type {
 } from "./vendor/codeindex-engine.mjs";
 
 export {
+  BINARY_EXT,
   DEFAULT_MAX_FILES,
   EXTRACTOR_VERSION,
+  LOCKFILES,
   RISK_WEIGHTS,
   allGrammarKeys,
   applyCentrality,
@@ -74,6 +76,9 @@ export {
   extractMarkdown,
   foldText,
   formatDeltaPanel,
+  grammarKeyForExt,
+  grammarKeysForExts,
+  grammarReady,
   have,
   headCommit,
   hubThreshold,

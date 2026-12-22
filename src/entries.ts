@@ -1,9 +1,9 @@
 import { join } from "node:path";
 import type { Region } from "./merge.js";
-import { mergeEntry, humanBodies } from "./merge.js";
+import { mergeEntry, humanBodies, parseRegions, ENRICH_MARKER } from "./merge.js";
 import { proseDigest } from "./prose.js";
-import { readIfExists, writeFileIfChanged, moveFile, removeFile } from "./output.js";
-import { byStr } from "./engine.js";
+import { listEntrySlugs, readIfExists, writeFileIfChanged, moveFile, removeFile } from "./output.js";
+import { byStr, sha1, shortHash } from "./engine.js";
 
 export interface EntryInput {
   slug: string;
@@ -16,7 +16,8 @@ export interface PrevModule {
 }
 
 export interface SyncResult {
-  orphaned: string[]; // old module slugs whose prose was moved to _orphaned/
+  orphaned: string[]; // every entry waiting in _orphaned/, from this build or an earlier one
+  restored: string[]; // slugs whose module came back and took its orphaned prose with it
   notes: string[]; // merge conflicts and migration notes
   humanKeys: Record<string, string[]>; // slug -> human region keys in the written entry
   // slug -> fingerprint of the ENRICHED prose written; absent for stub-only
@@ -30,13 +31,40 @@ export interface SyncResult {
 
 const MIGRATE_THRESHOLD = 0.5;
 
-function jaccard(a: string[], b: string[]): number {
-  const sa = new Set(a);
-  const sb = new Set(b);
-  let inter = 0;
-  for (const x of sa) if (sb.has(x)) inter++;
-  const union = sa.size + sb.size - inter;
-  return union === 0 ? 0 : inter / union;
+// Content hashes of the previous build and of this one, rel -> hash.
+export interface MemberHashes {
+  before: Record<string, string>;
+  now: Record<string, string>;
+}
+
+const EMPTY_HASH = sha1("");
+
+// Shared members over all members. A member is shared when it kept its path or,
+// failing that, its content: renaming a directory changes every path in it, and
+// matching on paths alone would orphan the prose of an untouched module.
+function memberOverlap(before: string[], now: string[], hashes: MemberHashes | undefined): number {
+  const left = new Set(before);
+  const moved: string[] = [];
+  let shared = 0;
+  for (const rel of new Set(now)) {
+    if (left.delete(rel)) shared++;
+    else moved.push(rel);
+  }
+  const byHash = new Map<string, number>();
+  for (const rel of left) {
+    const h = hashes?.before[rel];
+    if (h && h !== EMPTY_HASH) byHash.set(h, (byHash.get(h) ?? 0) + 1);
+  }
+  for (const rel of moved) {
+    const h = hashes?.now[rel];
+    const n = h ? (byHash.get(h) ?? 0) : 0;
+    if (n > 0) {
+      byHash.set(h!, n - 1);
+      shared++;
+    }
+  }
+  const union = new Set(before).size + new Set(now).size - shared;
+  return union === 0 ? 0 : shared / union;
 }
 
 // Write every current module's encyclopedia entry, preserving human prose and
@@ -46,6 +74,7 @@ export function syncEntries(
   outDir: string,
   entries: EntryInput[],
   prevModules: Record<string, PrevModule>,
+  hashes?: MemberHashes,
 ): SyncResult {
   const encDir = join(outDir, "encyclopedia");
   const orphanDir = join(encDir, "_orphaned");
@@ -57,6 +86,7 @@ export function syncEntries(
   const humanKeys: Record<string, string[]> = {};
   const proseDigests: Record<string, string> = {};
   const migrations: Record<string, string> = {};
+  const restored: string[] = [];
 
   // Candidate predecessors: old modules that no longer exist as current slugs.
   const goneOld = Object.keys(prevModules).filter((s) => !currentSlugs.has(s));
@@ -72,23 +102,34 @@ export function syncEntries(
       let best: { slug: string; score: number } | null = null;
       for (const old of goneOld) {
         if (consumed.has(old)) continue;
-        const score = jaccard(prevModules[old]!.members, e.members);
+        const score = memberOverlap(prevModules[old]!.members, e.members, hashes);
         if (score >= MIGRATE_THRESHOLD && (!best || score > best.score)) best = { slug: old, score };
       }
       if (best) {
         const oldText = readIfExists(entryPath(best.slug));
-        if (oldText) {
+        // Unparseable fences yield no bodies to migrate: leave the file for the
+        // orphan pass below instead of consuming it, which would delete it.
+        if (oldText && parseRegions(oldText).ok) {
           migrated = humanBodies(oldText);
           consumed.add(best.slug);
           migrations[e.slug] = best.slug;
           notes.push(`migrated prose from "${best.slug}" → "${e.slug}" (member overlap ${best.score.toFixed(2)})`);
         }
       }
+      // The module itself came back (a branch switch, a revert): so does its prose.
+      const parked = join(orphanDir, `${e.slug}.md`);
+      const parkedText = migrated ? undefined : readIfExists(parked);
+      if (parkedText && parseRegions(parkedText).ok) {
+        migrated = humanBodies(parkedText);
+        restored.push(e.slug);
+        notes.push(`restored prose of "${e.slug}" from encyclopedia/_orphaned/`);
+      }
     }
 
     const merged = mergeEntry(e.spec, existing, migrated);
     if (merged.conflict) notes.push(`${e.slug}: ${merged.conflict}`);
     writeFileIfChanged(path, merged.content);
+    if (restored.includes(e.slug)) removeFile(join(orphanDir, `${e.slug}.md`));
     humanKeys[e.slug] = merged.humanKeys;
     const digest = proseDigest(merged.regions);
     if (digest) proseDigests[e.slug] = digest;
@@ -96,7 +137,9 @@ export function syncEntries(
 
   // Old modules that disappeared: consumed ones had their prose migrated (delete
   // the stale file); the rest are moved to _orphaned/ so prose is never lost.
-  const orphaned: string[] = [];
+  const stubs = new Set(
+    entries.flatMap((e) => e.spec.filter((r) => r.type === "human" && r.body.includes(ENRICH_MARKER)).map((r) => r.body)),
+  );
   for (const old of goneOld) {
     const path = entryPath(old);
     if (consumed.has(old)) {
@@ -105,17 +148,21 @@ export function syncEntries(
     }
     const text = readIfExists(path);
     if (text === undefined) continue;
-    const human = humanBodies(text);
-    const hasProse = [...human.values()].some((b) => b.trim().length > 0);
+    // Keep whatever is not provably an untouched stub, unreadable fences included.
+    const parsed = parseRegions(text);
+    const hasProse =
+      !parsed.ok || parsed.regions.some((r) => r.type === "human" && r.body.trim() !== "" && !stubs.has(r.body));
     if (hasProse) {
-      moveFile(path, join(orphanDir, `${old}.md`));
-      orphaned.push(old);
-      notes.push(`orphaned prose for removed module "${old}" → encyclopedia/_orphaned/${old}.md`);
+      let name = old;
+      const taken = readIfExists(join(orphanDir, `${name}.md`));
+      if (taken !== undefined && taken !== text) name = `${old}-${shortHash(text)}`;
+      moveFile(path, join(orphanDir, `${name}.md`));
+      notes.push(`orphaned prose for removed module "${old}" → encyclopedia/_orphaned/${name}.md`);
     } else {
       removeFile(path); // empty stub, nothing to preserve
     }
   }
 
-  orphaned.sort(byStr);
-  return { orphaned, notes, humanKeys, proseDigests, migrations };
+  const orphaned = listEntrySlugs(orphanDir).sort(byStr);
+  return { orphaned, restored, notes, humanKeys, proseDigests, migrations };
 }

@@ -32,6 +32,7 @@ import { writeFileIfChanged, removeFile, ensureDir } from "./output.js";
 import { renderSearchCache } from "./search.js";
 import { renderCallersCache } from "./callers.js";
 import { writeIndexGitignore } from "./index-gitignore.js";
+import { cappedNote, loadedGrammars, oversizedNote, reducedSymbolsNote } from "./coverage.js";
 
 export interface BuildResult {
 	outDir: string;
@@ -130,7 +131,16 @@ export function runBuild(opts: BuildOptions, builtAt: string): BuildResult {
 		members: m.members,
 		spec: renderEntrySpec(m, edgeIndex, records),
 	}));
-	const sync = syncEntries(opts.out, entryInputs, prev?.modules ?? {});
+	const sync = syncEntries(opts.out, entryInputs, prev?.modules ?? {}, {
+		before: prev?.fileHashes ?? {},
+		now: Object.fromEntries(scan.files.map((f) => [f.rel, f.hash])),
+	});
+
+	const coverage = [
+		scan.capped ? cappedNote(opts.maxFiles ?? DEFAULT_MAX_FILES) : undefined,
+		oversizedNote(scan.oversized ?? [], opts.maxBytes ?? 1024 * 1024),
+		reducedSymbolsNote(scan.files),
+	].filter((n): n is string => n !== undefined);
 
 	// Top-level artifacts.
 	const mermaid = opts.mermaid ? renderMermaid(graph) : undefined;
@@ -150,21 +160,20 @@ export function runBuild(opts: BuildOptions, builtAt: string): BuildResult {
 	else removeFile(paths.mermaid); // keep the dir consistent with --no-mermaid
 	writeFileIfChanged(
 		paths.index,
-		renderIndex(graph, { repoName: basename(opts.repo) || "repo", mermaid }),
+		renderIndex(graph, {
+			repoName: basename(opts.repo) || "repo",
+			mermaid,
+			coverage,
+		}),
 	);
 	// Keep the regenerable artifacts above (search.jsonl, callers.jsonl, the
 	// cache below, embed's vectors.json) out of a committed index. Only the
 	// managed block is rewritten; the user's own lines are kept as written.
 	writeIndexGitignore(opts.out);
 
-	const cappedNote = scan.capped
-		? [
-				`file scan hit the --max-files cap (${opts.maxFiles ?? DEFAULT_MAX_FILES}); the index is PARTIAL — raise --max-files to index the whole repo`,
-			]
-		: [];
 	const extraNotes = [
 		...ctx.warnings,
-		...cappedNote,
+		...coverage,
 		...centralityNotes,
 		...(opts.mermaid ? [] : ["mermaid diagram disabled (--no-mermaid)"]),
 	];
@@ -206,6 +215,7 @@ export function runBuild(opts: BuildOptions, builtAt: string): BuildResult {
 		const cacheOut: ExtractionCache = {
 			schemaVersion: SCHEMA_VERSION,
 			extractorVersion: EXTRACTOR_VERSION,
+			grammars: loadedGrammars(scan.files.map((f) => f.ext)),
 			files,
 		};
 		writeFileIfChanged(paths.cache, JSON.stringify(cacheOut) + "\n");

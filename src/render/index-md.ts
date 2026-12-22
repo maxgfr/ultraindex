@@ -32,7 +32,7 @@ function row(m: ModuleNode): string {
 // note). Per-file detail lives in the entries and graph.json, never here.
 export function renderIndex(
   graph: Graph,
-  opts: { repoName: string; mermaid?: MermaidResult },
+  opts: { repoName: string; mermaid?: MermaidResult; coverage?: string[] },
 ): string {
   const dangling = graph.fileEdges.filter((e) => e.dangling).length;
   const lines: string[] = [];
@@ -43,6 +43,7 @@ export function renderIndex(
     `${graph.fileCount} files · ${graph.modules.length} modules · ${graph.fileEdges.length} links` +
       `${dangling ? ` (${dangling} dangling)` : ""}${graph.commit ? ` · @ ${graph.commit}` : ""}`,
   );
+  for (const note of opts.coverage ?? []) lines.push("", `> **Warning:** ${note}`);
   lines.push("");
   lines.push(`**Languages:** ${histogram(graph.languages)}`);
 

@@ -157,18 +157,33 @@ describe("prose freshness end to end", () => {
     expect(st.suggestedNext).toContain("lib");
   });
 
-  it("does not carry a source pointer onto prose whose module disappeared", () => {
-    // A directory rename is NOT a prose migration in this codebase: syncEntries
-    // matches predecessors by member REL PATH overlap, and renaming src/ -> core/
-    // changes every member path, so the Jaccard score is 0. The prose is
-    // preserved (encyclopedia/_orphaned/) rather than migrated, and the new
-    // module correctly starts with no prose at all — never an inherited pointer
-    // that would make an empty entry look accounted for.
+  it("carries prose across a directory rename, and reports it stale", () => {
+    // Every member path changes, so only content says these are the same files.
+    // The prose moves with them and still cites the old paths: it must arrive
+    // unverified, never blessed as an explanation of the new module.
     build();
     enrich("src", "Handles login. [src/auth.ts:1]");
     build();
 
     renameSync(join(repo, "src"), join(repo, "core"));
+    build();
+
+    expect(proseOf("src")).toBeUndefined();
+    expect(readFileSync(join(out, "encyclopedia", "core.md"), "utf8")).toContain("Handles login.");
+    expect(loadManifest(out)!.orphaned).toEqual([]);
+    const after = runCheck(out, repo);
+    expect(after.proseStale).toEqual(["core"]);
+    expect(after.errors.join("\n")).toContain("src/auth.ts");
+  });
+
+  it("does not carry a source pointer onto prose whose module disappeared", () => {
+    build();
+    enrich("src", "Handles login. [src/auth.ts:1]");
+    build();
+
+    rmSync(join(repo, "src"), { recursive: true });
+    mkdirSync(join(repo, "core"));
+    writeFileSync(join(repo, "core", "billing.ts"), "export const invoice = (n: number) => n * 1.2;\n");
     build();
 
     expect(proseOf("src")).toBeUndefined();

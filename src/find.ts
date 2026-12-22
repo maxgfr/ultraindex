@@ -1,6 +1,7 @@
 import { join, basename, extname } from "node:path";
 import type { FileNode, FindResult, Graph, ModuleNode } from "./types.js";
-import { loadGraph, loadSymbols, indexPaths } from "./store.js";
+import { loadGraph, loadManifest, loadSymbols, indexPaths } from "./store.js";
+import { coverageNotes, isCapped } from "./coverage.js";
 import { readIfExists } from "./output.js";
 import { humanBodies, isEnrichedBody } from "./merge.js";
 import { buildHaystack, queryTerms, scoreHaystack, splitIdentifier, stem } from "./lex.js";
@@ -490,7 +491,7 @@ function bareRow(graph: Graph, m: ModuleNode, members: FileNode[], enriched: boo
 export interface HybridFind {
   results: FindResult[];
   semantic: boolean; // true when the cosine ranking actually contributed
-  warning?: string; // why the semantic side was skipped, when it was
+  warning?: string; // why the semantic side was skipped, or what the index does not cover
 }
 
 // Hybrid find: fuse the lexical ranking with a semantic ranking over the stored
@@ -505,6 +506,22 @@ export async function runFindHybrid(
   outDir: string,
   query: string,
   k = DEFAULT_K,
+  repo?: string,
+  terms?: string,
+): Promise<HybridFind | undefined> {
+  const found = await rankHybrid(outDir, query, k, repo, terms);
+  if (!found) return undefined;
+  const manifest = loadManifest(outDir);
+  // A miss in a capped index proves nothing; an empty result deserves every reason.
+  const holes = isCapped(manifest) || !found.results.length ? coverageNotes(manifest) : [];
+  const warning = [found.warning, ...holes].filter(Boolean).join("; ");
+  return warning ? { ...found, warning } : found;
+}
+
+async function rankHybrid(
+  outDir: string,
+  query: string,
+  k: number,
   repo?: string,
   terms?: string,
 ): Promise<HybridFind | undefined> {

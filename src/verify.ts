@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from
 import { dirname, join, resolve } from "node:path";
 import type { ClaimEvidencePair, Verdict, VerdictKind, VerifyResult } from "./types.js";
 import { parseCitations, type Citation } from "./cite.js";
+import { shortHash } from "./engine.js";
 
 // Bounds the verification loop (claim↔citation pairs adjudicated per run).
 export const VERIFY_MAX = 40;
@@ -150,6 +151,8 @@ function claimPairs(text: string): { parse: string; display: string }[] {
   return out;
 }
 
+const EXCERPT_MAX = 800;
+
 // Read the cited excerpt from the repo: the lines [start..end] of the cited
 // file (or the file head when no range), capped. The digest a skeptic reads.
 function readExcerpt(repo: string, c: Citation): string {
@@ -160,10 +163,14 @@ function readExcerpt(repo: string, c: Citation): string {
     return "";
   }
   const lines = full.split("\n");
-  if (c.start === undefined) return lines.slice(0, 40).join("\n").slice(0, 800).trim();
+  if (c.start === undefined) return lines.slice(0, 40).join("\n").slice(0, EXCERPT_MAX).trim();
   const s = Math.max(1, c.start) - 1;
   const e = Math.max(c.start, c.end ?? c.start);
-  return lines.slice(s, e).join("\n").slice(0, 800).trim();
+  const range = lines.slice(s, e).join("\n");
+  if (range.length <= EXCERPT_MAX) return range.trim();
+  // The judge must know the excerpt is cut, and the gate must notice an edit
+  // anywhere in the cited range: the fingerprint covers the part not shown.
+  return `${range.slice(0, EXCERPT_MAX).trim()}\n… [excerpt cut at ${EXCERPT_MAX} of ${range.length} characters, range ${shortHash(range)}: open the file for the rest]`;
 }
 
 // Phase A — build the claim↔citation verification worklist. For every claim in

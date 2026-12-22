@@ -12,6 +12,7 @@ import { runNeighbors } from "../neighbors.js";
 import { resolveEmbedTier } from "../semantic.js";
 import { runStatus } from "../status.js";
 import { loadManifest } from "../store.js";
+import { coverageNotes } from "../coverage.js";
 import { runSymbols } from "../symbols.js";
 import { buildClaimPairs, VERIFY_MAX } from "../verify.js";
 import { runEmbed } from "../vectors.js";
@@ -274,6 +275,7 @@ function handleBuild(args: Record<string, unknown>, repo: string, out: string): 
     edges: graph.fileEdges.length,
     dangling_edges: dangling,
     capped: capped ?? false,
+    ...(coverageNotes(manifest).length ? { warnings: coverageNotes(manifest) } : {}),
     next: `Read the map with ultraindex_map, or start enrichment from ultraindex_status.`,
   };
 }

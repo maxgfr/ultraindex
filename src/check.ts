@@ -1,30 +1,26 @@
 import { dirname, join } from "node:path";
-import type { CheckResult, Manifest, Verdict, VerifyResult } from "./types.js";
+import type { CheckResult, FileRecord, Manifest, Verdict, VerifyResult } from "./types.js";
 import { loadVerify, buildClaimPairs, citationlessClaims, unreadableClaimCitations, reduceVerdicts, revalidateVerdicts, verdictRowProblem, VERIFY_MAX } from "./verify.js";
-import { walk, readText, sha1, compileGlobs, byStr } from "./engine.js";
-import { loadGraph, loadManifest, indexPaths } from "./store.js";
+import { scanRepo, readText, sha1, byStr } from "./engine.js";
+import { coverageNotes } from "./coverage.js";
+import { indexedRepo, loadGraph, loadManifest, indexPaths } from "./store.js";
 import { readIfExists } from "./output.js";
 import { parseRegions } from "./merge.js";
 import { proseDigest, proseFreshness } from "./prose.js";
 import { checkCitations, fileLineTable } from "./cite.js";
 import { loadVectors, staleVectorSlugs } from "./vectors.js";
 
-// Hash every file in the repo the way the build did — SAME out-dir exclusion and
-// SAME include/exclude/max-bytes filters (read back from the manifest) — so
-// staleness compares content, not git status, and a filtered build isn't reported
-// as perpetually stale. Lighter than a full scan: just content hashes.
-function hashRepo(repo: string, outAbs: string, filters: Manifest["scan"]): Record<string, string> {
-  const outPrefix = outAbs.replace(/\/+$/, "") + "/";
-  const include = compileGlobs(filters?.include);
-  const exclude = compileGlobs(filters?.exclude);
-  const out: Record<string, string> = {};
-  for (const f of walk(repo, { maxFileBytes: filters?.maxBytes, maxFiles: filters?.maxFiles, gitignore: filters?.gitignore }).files) {
-    if (f.abs === outAbs || f.abs.startsWith(outPrefix)) continue;
-    if (include && !include(f.rel)) continue;
-    if (exclude && exclude(f.rel)) continue;
-    out[f.rel] = sha1(readText(f.abs));
-  }
-  return out;
+// The files a build with these filters would index now, with their content
+// hashes. It runs the build's own scan, so "what is in the index" has a single
+// definition: a second walk here drifted from it (filter against cap order, glob
+// forms) and called an untouched repo stale. The recorded hashes stand in for the
+// extraction cache, so only changed files are re-extracted; every file is re-read.
+function hashRepo(repo: string, outAbs: string, manifest: Manifest): Record<string, string> {
+  const cache = new Map(
+    Object.entries(manifest.fileHashes).map(([rel, hash]) => [rel, { hash, record: { rel, hash } as FileRecord }] as const),
+  );
+  const { files } = scanRepo(repo, { ...manifest.scan, out: outAbs, cache, fullHash: true });
+  return Object.fromEntries(files.map((f) => [f.rel, f.hash]));
 }
 
 export interface CheckOptions {
@@ -52,7 +48,7 @@ export function runCheck(outDir: string, repo: string, opts: CheckOptions = {}):
 
   // Staleness: compare current content hashes against the manifest, hashing the
   // same filtered file set the build used.
-  const current = hashRepo(repo, outDir, manifest.scan);
+  const current = hashRepo(repo, outDir, manifest);
   const recorded = manifest.fileHashes;
   const changed: string[] = [];
   const added: string[] = [];
@@ -133,9 +129,13 @@ export function runCheck(outDir: string, repo: string, opts: CheckOptions = {}):
     }
   }
 
+  // A fresh index can still have a hole in it (file cap, oversized source, no
+  // grammar). Say so here, or "FRESH" reads as "complete".
+  warnings.push(...coverageNotes(manifest));
+
   // Preserved-prose situations are warnings, not failures.
   for (const slug of manifest.orphaned) {
-    warnings.push(`orphaned prose kept at encyclopedia/_orphaned/${slug}.md (module removed)`);
+    warnings.push(`orphaned prose kept at encyclopedia/_orphaned/${slug}.md — fold what still holds into the module that replaced it, then delete the file`);
   }
   for (const note of manifest.notes) {
     if (/conflict|unparseable/i.test(note)) warnings.push(note);
@@ -227,7 +227,7 @@ export function checkAnswer(outDir: string, answerPath: string, opts: { semantic
   // stale-but-in-range. Plain `check --answer` stays the resolution-only gate;
   // content drift only warns here (`check` on the index is where staleness blocks).
   const manifest = loadManifest(outDir);
-  const repoRoot = opts.repo ?? manifest?.repo;
+  const repoRoot = opts.repo ?? indexedRepo(outDir, manifest);
   if (opts.complete && repoRoot) {
     const unreadable = unreadableClaimCitations(text, repoRoot);
     if (unreadable.length) errors.push(`--complete: empty or unreadable claim excerpt(s): ${unreadable.join(", ")} — these cited claims cannot be verified`);
