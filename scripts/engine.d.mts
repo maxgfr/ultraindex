@@ -2461,6 +2461,7 @@ interface Manifest {
         prose?: ProseState;
     }>;
     orphaned: string[];
+    orphanedProse?: Record<string, ProseState>;
     notes: string[];
     communities?: Record<string, string[]>;
     scan?: {
@@ -2487,6 +2488,7 @@ interface BuildOptions {
 interface ExtractionCache {
     schemaVersion: number;
     extractorVersion: number;
+    grammars?: string[];
     files: Record<string, {
         hash: string;
         record: FileRecord;

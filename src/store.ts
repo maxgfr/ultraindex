@@ -79,10 +79,12 @@ export function indexedRepo(outDir: string, manifest = loadManifest(outDir)): st
 // Changed files `build` would still take from its cache: same size and mtime,
 // other content (cp -p, rsync -t, tar). Only --full-hash sees those.
 export function hiddenFromCache(outDir: string, repo: string, changed: string[]): string[] {
-  const cache = loadCache(outDir);
-  if (!cache) return [];
+  // Without the grammar filter of loadCache: a command that only reads loads no
+  // grammar, and would see every record of a parsed language as dropped.
+  const files = readCache(outDir)?.files;
+  if (!files) return [];
   return changed.filter((rel) => {
-    const c = cache.get(rel);
+    const c = Object.hasOwn(files, rel) ? files[rel] : undefined;
     const st = statSync(join(repo, rel), { throwIfNoEntry: false });
     return c !== undefined && st !== undefined && c.size === st.size && c.mtimeMs === st.mtimeMs;
   });
@@ -99,26 +101,31 @@ export function loadSymbols(outDir: string): SymbolIndex | undefined {
   }
 }
 
+function readCache(outDir: string): ExtractionCache | undefined {
+  const raw = readIfExists(indexPaths(outDir).cache);
+  if (raw === undefined) return undefined;
+  try {
+    const c = JSON.parse(raw) as ExtractionCache;
+    const current = c.schemaVersion === SCHEMA_VERSION && c.extractorVersion === EXTRACTOR_VERSION;
+    return current && Array.isArray(c.grammars) && c.files ? c : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // Load the extraction cache as a rel → {hash, record} map, but only if it matches
 // BOTH the artifact schema and the extractor version — a mismatch means every
 // record could be shaped differently, so the whole cache is discarded. A record
 // whose language gained or lost its grammar since is dropped too: reusing it would
 // make an incremental build differ from a full one, silently and for good.
 export function loadCache(outDir: string): Map<string, ExtractionCache["files"][string]> | undefined {
-  const raw = readIfExists(indexPaths(outDir).cache);
-  if (raw === undefined) return undefined;
-  try {
-    const c = JSON.parse(raw) as ExtractionCache;
-    if (c.schemaVersion !== SCHEMA_VERSION || c.extractorVersion !== EXTRACTOR_VERSION) return undefined;
-    if (!Array.isArray(c.grammars)) return undefined;
-    const had = new Set(c.grammars);
-    return new Map(
-      Object.entries(c.files).filter(([, f]) => {
-        const key = grammarKeyForExt(f.record.ext);
-        return key === undefined || had.has(key) === grammarReady(key);
-      }),
-    );
-  } catch {
-    return undefined;
-  }
+  const c = readCache(outDir);
+  if (!c) return undefined;
+  const had = new Set(c.grammars);
+  return new Map(
+    Object.entries(c.files).filter(([, f]) => {
+      const key = grammarKeyForExt(f.record.ext);
+      return key === undefined || had.has(key) === grammarReady(key);
+    }),
+  );
 }

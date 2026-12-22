@@ -29525,7 +29525,7 @@ var VERSION = "7.16.13";
 var SCHEMA_VERSION2 = 5;
 
 // src/build.ts
-import { basename as basename8, relative as relative11, isAbsolute as isAbsolute11 } from "path";
+import { basename as basename8, relative as relative11, isAbsolute as isAbsolute12 } from "path";
 
 // src/merge.ts
 var ENRICH_MARKER = "<!-- ui:enrich -->";
@@ -29824,6 +29824,7 @@ function renderIndex(graph, opts) {
   lines.push(
     `${graph.fileCount} files \xB7 ${graph.modules.length} modules \xB7 ${graph.fileEdges.length} links${dangling ? ` (${dangling} dangling)` : ""}${graph.commit ? ` \xB7 @ ${graph.commit}` : ""}`
   );
+  for (const note of opts.coverage ?? []) lines.push("", `> **Warning:** ${note}`);
   lines.push("");
   lines.push(`**Languages:** ${histogram(graph.languages)}`);
   const nonTestCode = /* @__PURE__ */ new Set();
@@ -29983,12 +29984,13 @@ function buildManifest(scan2, graph, outRel, sync, builtAt, extraNotes = [], fil
       humanKeys: (sync.humanKeys[m.slug] ?? []).slice().sort(byStr)
     };
     const from = sync.migrations[m.slug];
-    const prevMod = prev?.modules[m.slug] ?? (from ? prev?.modules[from] : void 0);
+    const restored = sync.restored.includes(m.slug);
+    const prevMod = restored ? { prose: prev?.orphanedProse?.[m.slug] } : prev?.modules[m.slug] ?? (from ? prev?.modules[from] : void 0);
     const digest = sync.proseDigests[m.slug];
     if (digest) {
       const priorProse = prevMod?.prose;
       const carried = priorProse?.digest === digest ? priorProse.source : void 0;
-      const unearned = carried === void 0 && prev === void 0;
+      const unearned = carried === void 0 && (prev === void 0 || restored);
       const keepFlag = carried !== void 0 && priorProse?.baselined === true;
       entry2.prose = {
         digest,
@@ -29999,6 +30001,11 @@ function buildManifest(scan2, graph, outRel, sync, builtAt, extraNotes = [], fil
       entry2.prose = prevMod.prose;
     }
     modules[m.slug] = entry2;
+  }
+  const orphanedProse = {};
+  for (const slug of sync.orphaned) {
+    const prose = prev?.modules[slug]?.prose ?? prev?.orphanedProse?.[slug];
+    if (prose && !modules[slug]) orphanedProse[slug] = prose;
   }
   const communityMembers = /* @__PURE__ */ new Map();
   for (const m of graph.modules) {
@@ -30023,6 +30030,7 @@ function buildManifest(scan2, graph, outRel, sync, builtAt, extraNotes = [], fil
     fileHashes: sortedRecord(fileHashes),
     modules: sortedRecord(modules),
     orphaned: sync.orphaned.slice().sort(byStr),
+    ...Object.keys(orphanedProse).length ? { orphanedProse: sortedRecord(orphanedProse) } : {},
     notes: [...extraNotes, ...sync.notes],
     ...Object.keys(communities).length ? { communities: sortedRecord(communities) } : {},
     ...Object.keys(scanFilters).length ? { scan: scanFilters } : {}
@@ -30065,21 +30073,45 @@ function removeFile(path) {
   } catch {
   }
 }
+function listEntrySlugs(dir) {
+  try {
+    return readdirSync4(dir).filter((n) => n.endsWith(".md")).map((n) => n.slice(0, -3));
+  } catch {
+    return [];
+  }
+}
 function ensureDir(path) {
   mkdirSync5(path, { recursive: true });
 }
 
 // src/entries.ts
 var MIGRATE_THRESHOLD = 0.5;
-function jaccard(a, b) {
-  const sa = new Set(a);
-  const sb = new Set(b);
-  let inter = 0;
-  for (const x of sa) if (sb.has(x)) inter++;
-  const union = sa.size + sb.size - inter;
-  return union === 0 ? 0 : inter / union;
+var EMPTY_HASH = sha1("");
+function memberOverlap(before, now, hashes) {
+  const left = new Set(before);
+  const moved = [];
+  let shared = 0;
+  for (const rel2 of new Set(now)) {
+    if (left.delete(rel2)) shared++;
+    else moved.push(rel2);
+  }
+  const byHash = /* @__PURE__ */ new Map();
+  for (const rel2 of left) {
+    const h = hashes?.before[rel2];
+    if (h && h !== EMPTY_HASH) byHash.set(h, (byHash.get(h) ?? 0) + 1);
+  }
+  for (const rel2 of moved) {
+    const h = hashes?.now[rel2];
+    const n = h ? byHash.get(h) ?? 0 : 0;
+    if (n > 0) {
+      byHash.set(h, n - 1);
+      shared++;
+    }
+  }
+  const union = new Set(before).size + new Set(now).size - shared;
+  return union === 0 ? 0 : shared / union;
 }
-function syncEntries(outDir, entries, prevModules) {
+function syncEntries(outDir, entries, prevModules, hashes) {
   const encDir = join32(outDir, "encyclopedia");
   const orphanDir = join32(encDir, "_orphaned");
   const entryPath = (slug) => join32(encDir, `${slug}.md`);
@@ -30089,6 +30121,7 @@ function syncEntries(outDir, entries, prevModules) {
   const humanKeys = {};
   const proseDigests = {};
   const migrations = {};
+  const restored = [];
   const goneOld = Object.keys(prevModules).filter((s) => !currentSlugs.has(s));
   for (const e of entries.slice().sort((a, b) => byStr(a.slug, b.slug))) {
     const path = entryPath(e.slug);
@@ -30098,27 +30131,37 @@ function syncEntries(outDir, entries, prevModules) {
       let best = null;
       for (const old of goneOld) {
         if (consumed.has(old)) continue;
-        const score = jaccard(prevModules[old].members, e.members);
+        const score = memberOverlap(prevModules[old].members, e.members, hashes);
         if (score >= MIGRATE_THRESHOLD && (!best || score > best.score)) best = { slug: old, score };
       }
       if (best) {
         const oldText = readIfExists(entryPath(best.slug));
-        if (oldText) {
+        if (oldText && parseRegions(oldText).ok) {
           migrated = humanBodies(oldText);
           consumed.add(best.slug);
           migrations[e.slug] = best.slug;
           notes.push(`migrated prose from "${best.slug}" \u2192 "${e.slug}" (member overlap ${best.score.toFixed(2)})`);
         }
       }
+      const parked = join32(orphanDir, `${e.slug}.md`);
+      const parkedText = migrated ? void 0 : readIfExists(parked);
+      if (parkedText && parseRegions(parkedText).ok) {
+        migrated = humanBodies(parkedText);
+        restored.push(e.slug);
+        notes.push(`restored prose of "${e.slug}" from encyclopedia/_orphaned/`);
+      }
     }
     const merged = mergeEntry(e.spec, existing, migrated);
     if (merged.conflict) notes.push(`${e.slug}: ${merged.conflict}`);
     writeFileIfChanged(path, merged.content);
+    if (restored.includes(e.slug)) removeFile(join32(orphanDir, `${e.slug}.md`));
     humanKeys[e.slug] = merged.humanKeys;
     const digest = proseDigest(merged.regions);
     if (digest) proseDigests[e.slug] = digest;
   }
-  const orphaned = [];
+  const stubs = new Set(
+    entries.flatMap((e) => e.spec.filter((r) => r.type === "human" && r.body.includes(ENRICH_MARKER)).map((r) => r.body))
+  );
   for (const old of goneOld) {
     const path = entryPath(old);
     if (consumed.has(old)) {
@@ -30127,22 +30170,25 @@ function syncEntries(outDir, entries, prevModules) {
     }
     const text = readIfExists(path);
     if (text === void 0) continue;
-    const human = humanBodies(text);
-    const hasProse2 = [...human.values()].some((b) => b.trim().length > 0);
+    const parsed2 = parseRegions(text);
+    const hasProse2 = !parsed2.ok || parsed2.regions.some((r) => r.type === "human" && r.body.trim() !== "" && !stubs.has(r.body));
     if (hasProse2) {
-      moveFile(path, join32(orphanDir, `${old}.md`));
-      orphaned.push(old);
-      notes.push(`orphaned prose for removed module "${old}" \u2192 encyclopedia/_orphaned/${old}.md`);
+      let name2 = old;
+      const taken = readIfExists(join32(orphanDir, `${name2}.md`));
+      if (taken !== void 0 && taken !== text) name2 = `${old}-${shortHash(text)}`;
+      moveFile(path, join32(orphanDir, `${name2}.md`));
+      notes.push(`orphaned prose for removed module "${old}" \u2192 encyclopedia/_orphaned/${name2}.md`);
     } else {
       removeFile(path);
     }
   }
-  orphaned.sort(byStr);
-  return { orphaned, notes, humanKeys, proseDigests, migrations };
+  const orphaned = listEntrySlugs(orphanDir).sort(byStr);
+  return { orphaned, restored, notes, humanKeys, proseDigests, migrations };
 }
 
 // src/store.ts
-import { join as join33 } from "path";
+import { existsSync as existsSync15, statSync as statSync14 } from "fs";
+import { isAbsolute as isAbsolute11, join as join33, resolve as resolve13 } from "path";
 function indexPaths(outDir) {
   return {
     index: join33(outDir, "INDEX.md"),
@@ -30181,6 +30227,16 @@ function loadManifest(outDir) {
     return void 0;
   }
 }
+function indexedRepo(outDir, manifest = loadManifest(outDir)) {
+  if (!manifest) return void 0;
+  const { out: out2, repo, fileHashes } = manifest;
+  if (out2 && !isAbsolute11(out2)) {
+    const root = resolve13(outDir, ...out2.split(/[\\/]/).map(() => ".."));
+    const files = Object.keys(fileHashes);
+    if (resolve13(root, out2) === resolve13(outDir) && (!files.length || files.some((rel2) => existsSync15(join33(root, rel2))))) return root;
+  }
+  return existsSync15(repo) ? repo : void 0;
+}
 function loadSymbols(outDir) {
   const raw = readIfExists(indexPaths(outDir).symbols);
   if (raw === void 0) return void 0;
@@ -30191,16 +30247,27 @@ function loadSymbols(outDir) {
     return void 0;
   }
 }
-function loadCache(outDir) {
+function readCache(outDir) {
   const raw = readIfExists(indexPaths(outDir).cache);
   if (raw === void 0) return void 0;
   try {
     const c2 = JSON.parse(raw);
-    if (c2.schemaVersion !== SCHEMA_VERSION2 || c2.extractorVersion !== EXTRACTOR_VERSION) return void 0;
-    return new Map(Object.entries(c2.files));
+    const current = c2.schemaVersion === SCHEMA_VERSION2 && c2.extractorVersion === EXTRACTOR_VERSION;
+    return current && Array.isArray(c2.grammars) && c2.files ? c2 : void 0;
   } catch {
     return void 0;
   }
+}
+function loadCache(outDir) {
+  const c2 = readCache(outDir);
+  if (!c2) return void 0;
+  const had = new Set(c2.grammars);
+  return new Map(
+    Object.entries(c2.files).filter(([, f]) => {
+      const key = grammarKeyForExt(f.record.ext);
+      return key === void 0 || had.has(key) === grammarReady(key);
+    })
+  );
 }
 
 // src/search.ts
@@ -30528,6 +30595,40 @@ function writeIndexGitignore(outDir) {
   writeFileIfChanged(path, mergeGitignore(readIfExists(path)));
 }
 
+// src/coverage.ts
+var PARTIAL = "PARTIAL";
+var REDUCED = "REDUCED SYMBOLS";
+var NAMED = 5;
+function cappedNote(maxFiles) {
+  return `file scan hit the --max-files cap (${maxFiles}); the index is ${PARTIAL} \u2014 raise --max-files to index the whole repo`;
+}
+function oversizedNote(oversized, maxBytes) {
+  const source = oversized.filter(({ rel: rel2 }) => {
+    const name2 = rel2.slice(rel2.lastIndexOf("/") + 1).toLowerCase();
+    const ext = name2.includes(".") ? name2.slice(name2.lastIndexOf(".")) : "";
+    if (BINARY_EXT.has(ext) || LOCKFILES.has(name2) || /\.min\.(?:js|css)$/.test(name2)) return false;
+    const kind = classify(rel2, ext);
+    return kind === "code" || kind === "doc";
+  });
+  if (!source.length) return void 0;
+  const shown = source.slice(0, NAMED).map((f) => f.rel).join(", ");
+  return `${PARTIAL} \u2014 ${source.length} source file(s) over the ${maxBytes}-byte limit are not indexed: ${shown}${source.length > NAMED ? ", \u2026" : ""}; raise --max-bytes to include them`;
+}
+function loadedGrammars(exts) {
+  return grammarKeysForExts(exts).filter(grammarReady).sort();
+}
+function reducedSymbolsNote(files) {
+  const missing = grammarKeysForExts(files.map((f) => f.ext)).filter((k) => !grammarReady(k)).sort();
+  if (!missing.length) return void 0;
+  return `${REDUCED} \u2014 no tree-sitter grammar loaded for ${missing.join(", ")}; those symbols and calls come from the regex extractor. Run \`ultraindex grammars pull\` online, then \`ultraindex build\``;
+}
+function coverageNotes(manifest) {
+  return (manifest?.notes ?? []).filter((n) => n.includes(PARTIAL) || n.startsWith(REDUCED));
+}
+function isCapped(manifest) {
+  return (manifest?.notes ?? []).some((n) => n.includes(PARTIAL) && n.includes("--max-files"));
+}
+
 // src/build.ts
 function runBuild(opts, builtAt) {
   const cache = opts.noCache ? void 0 : loadCache(opts.out);
@@ -30591,7 +30692,15 @@ function runBuild(opts, builtAt) {
     members: m.members,
     spec: renderEntrySpec(m, edgeIndex, records)
   }));
-  const sync = syncEntries(opts.out, entryInputs, prev?.modules ?? {});
+  const sync = syncEntries(opts.out, entryInputs, prev?.modules ?? {}, {
+    before: prev?.fileHashes ?? {},
+    now: Object.fromEntries(scan2.files.map((f) => [f.rel, f.hash]))
+  });
+  const coverage = [
+    scan2.capped ? cappedNote(opts.maxFiles ?? DEFAULT_MAX_FILES) : void 0,
+    oversizedNote(scan2.oversized ?? [], opts.maxBytes ?? 1024 * 1024),
+    reducedSymbolsNote(scan2.files)
+  ].filter((n) => n !== void 0);
   const mermaid = opts.mermaid ? renderMermaid2(graph) : void 0;
   writeFileIfChanged(paths.graph, renderGraphJson(graph));
   writeFileIfChanged(
@@ -30604,19 +30713,20 @@ function runBuild(opts, builtAt) {
   else removeFile(paths.mermaid);
   writeFileIfChanged(
     paths.index,
-    renderIndex(graph, { repoName: basename8(opts.repo) || "repo", mermaid })
+    renderIndex(graph, {
+      repoName: basename8(opts.repo) || "repo",
+      mermaid,
+      coverage
+    })
   );
   writeIndexGitignore(opts.out);
-  const cappedNote = scan2.capped ? [
-    `file scan hit the --max-files cap (${opts.maxFiles ?? DEFAULT_MAX_FILES}); the index is PARTIAL \u2014 raise --max-files to index the whole repo`
-  ] : [];
   const extraNotes = [
     ...ctx.warnings,
-    ...cappedNote,
+    ...coverage,
     ...centralityNotes,
     ...opts.mermaid ? [] : ["mermaid diagram disabled (--no-mermaid)"]
   ];
-  const outRel = !isAbsolute11(relative11(opts.repo, opts.out)) && !relative11(opts.repo, opts.out).startsWith("..") ? relative11(opts.repo, opts.out) : opts.out;
+  const outRel = !isAbsolute12(relative11(opts.repo, opts.out)) && !relative11(opts.repo, opts.out).startsWith("..") ? relative11(opts.repo, opts.out) : opts.out;
   const manifest = buildManifest(
     scan2,
     graph,
@@ -30646,6 +30756,7 @@ function runBuild(opts, builtAt) {
     const cacheOut = {
       schemaVersion: SCHEMA_VERSION2,
       extractorVersion: EXTRACTOR_VERSION,
+      grammars: loadedGrammars(scan2.files.map((f) => f.ext)),
       files
     };
     writeFileIfChanged(paths.cache, JSON.stringify(cacheOut) + "\n");
@@ -30657,8 +30768,8 @@ function runBuild(opts, builtAt) {
 import { dirname as dirname12, join as join37 } from "path";
 
 // src/verify.ts
-import { existsSync as existsSync15, readFileSync as readFileSync24, readdirSync as readdirSync5, unlinkSync, writeFileSync as writeFileSync8 } from "fs";
-import { dirname as dirname10, join as join34, resolve as resolve13 } from "path";
+import { existsSync as existsSync16, readFileSync as readFileSync24, readdirSync as readdirSync5, unlinkSync, writeFileSync as writeFileSync8 } from "fs";
+import { dirname as dirname10, join as join34, resolve as resolve14 } from "path";
 
 // src/cite.ts
 var EXT_TOKEN = /\[((?:[^[\]\n]|\[(?:[^[\]\n]|\[[^\]\n]*\])*\])*?\.[A-Za-z0-9]{1,8}(?::\d+(?:-\d+)?)?)\]/g;
@@ -30702,7 +30813,7 @@ function checkCitations(text, fileLines) {
   for (const c2 of parseCitations(text)) {
     const lines = fileLines.get(c2.path);
     if (lines === void 0) {
-      if (c2.path.includes("/")) unresolved.push({ citation: c2, reason: "no such file in the index" });
+      if (c2.path.includes("/") || c2.start !== void 0 && /\.[A-Za-z][A-Za-z0-9]*$/.test(c2.path)) unresolved.push({ citation: c2, reason: "no such file in the index" });
       continue;
     }
     if (c2.start !== void 0 && (c2.start < 1 || c2.start > lines)) {
@@ -30843,6 +30954,7 @@ function claimPairs(text) {
   }
   return out2;
 }
+var EXCERPT_MAX = 800;
 function readExcerpt(repo, c2) {
   let full;
   try {
@@ -30851,10 +30963,13 @@ function readExcerpt(repo, c2) {
     return "";
   }
   const lines = full.split("\n");
-  if (c2.start === void 0) return lines.slice(0, 40).join("\n").slice(0, 800).trim();
+  if (c2.start === void 0) return lines.slice(0, 40).join("\n").slice(0, EXCERPT_MAX).trim();
   const s = Math.max(1, c2.start) - 1;
   const e = Math.max(c2.start, c2.end ?? c2.start);
-  return lines.slice(s, e).join("\n").slice(0, 800).trim();
+  const range = lines.slice(s, e).join("\n");
+  if (range.length <= EXCERPT_MAX) return range.trim();
+  return `${range.slice(0, EXCERPT_MAX).trim()}
+\u2026 [excerpt cut at ${EXCERPT_MAX} of ${range.length} characters, range ${shortHash(range)}: open the file for the rest]`;
 }
 function buildClaimPairs(answerText, repo, opts = {}) {
   const pairs = [];
@@ -30957,7 +31072,7 @@ function reduceVerdicts(verdicts) {
 }
 function loadVerify(dir) {
   const p = join34(dir, "VERIFY.json");
-  if (!existsSync15(p)) return void 0;
+  if (!existsSync16(p)) return void 0;
   try {
     return JSON.parse(readFileSync24(p, "utf8"));
   } catch {
@@ -30967,7 +31082,7 @@ function loadVerify(dir) {
 
 // src/semantic.ts
 import { join as join35, dirname as dirname11 } from "path";
-import { existsSync as existsSync16 } from "fs";
+import { existsSync as existsSync17 } from "fs";
 function sharedEmbedCacheDir() {
   return join35(dirname11(dirname11(sharedGrammarsCacheDir())), "models");
 }
@@ -30990,7 +31105,7 @@ function tierModelId(tier) {
 }
 function cachedModelDir() {
   const dir = sharedEmbedCacheDir();
-  return existsSync16(join35(dir, "model.json")) ? dir : void 0;
+  return existsSync17(join35(dir, "model.json")) ? dir : void 0;
 }
 var QUANT2 = 127;
 var QUANT_SQ = QUANT2 * QUANT2;
@@ -31604,6 +31719,14 @@ function bareRow(graph, m, members, enriched) {
   };
 }
 async function runFindHybrid(outDir, query, k = DEFAULT_K, repo, terms) {
+  const found = await rankHybrid(outDir, query, k, repo, terms);
+  if (!found) return void 0;
+  const manifest = loadManifest(outDir);
+  const holes = isCapped(manifest) || !found.results.length ? coverageNotes(manifest) : [];
+  const warning = [found.warning, ...holes].filter(Boolean).join("; ");
+  return warning ? { ...found, warning } : found;
+}
+async function rankHybrid(outDir, query, k, repo, terms) {
   const graph = loadGraph(outDir);
   if (!graph) return void 0;
   const prose = loadEnrichedProse(outDir, graph);
@@ -31697,18 +31820,12 @@ function groupFiles(graph) {
 }
 
 // src/check.ts
-function hashRepo(repo, outAbs, filters) {
-  const outPrefix = outAbs.replace(/\/+$/, "") + "/";
-  const include2 = compileGlobs(filters?.include);
-  const exclude2 = compileGlobs(filters?.exclude);
-  const out2 = {};
-  for (const f of walk(repo, { maxFileBytes: filters?.maxBytes, maxFiles: filters?.maxFiles, gitignore: filters?.gitignore }).files) {
-    if (f.abs === outAbs || f.abs.startsWith(outPrefix)) continue;
-    if (include2 && !include2(f.rel)) continue;
-    if (exclude2 && exclude2(f.rel)) continue;
-    out2[f.rel] = sha1(readText(f.abs));
-  }
-  return out2;
+function hashRepo(repo, outAbs, manifest) {
+  const cache = new Map(
+    Object.entries(manifest.fileHashes).map(([rel2, hash]) => [rel2, { hash, record: { rel: rel2, hash } }])
+  );
+  const { files } = scanRepo(repo, { ...manifest.scan, out: outAbs, cache, fullHash: true });
+  return Object.fromEntries(files.map((f) => [f.rel, f.hash]));
 }
 function runCheck(outDir, repo, opts = {}) {
   const errors = [];
@@ -31722,7 +31839,7 @@ function runCheck(outDir, repo, opts = {}) {
   if (!graph || !manifest) {
     return { ok: false, stale: false, changed: [], added: [], removed: [], errors, warnings, proseStale, proseUnknown };
   }
-  const current = hashRepo(repo, outDir, manifest.scan);
+  const current = hashRepo(repo, outDir, manifest);
   const recorded = manifest.fileHashes;
   const changed = [];
   const added = [];
@@ -31785,8 +31902,9 @@ function runCheck(outDir, repo, opts = {}) {
       }
     }
   }
+  warnings.push(...coverageNotes(manifest));
   for (const slug of manifest.orphaned) {
-    warnings.push(`orphaned prose kept at encyclopedia/_orphaned/${slug}.md (module removed)`);
+    warnings.push(`orphaned prose kept at encyclopedia/_orphaned/${slug}.md \u2014 fold what still holds into the module that replaced it, then delete the file`);
   }
   for (const note of manifest.notes) {
     if (/conflict|unparseable/i.test(note)) warnings.push(note);
@@ -31834,7 +31952,7 @@ function checkAnswer(outDir, answerPath, opts = {}) {
     if (missing.length) (opts.complete ? errors : warnings).push(`${missing.length} claim(s) carry no [file:line] citation \u2014 grounding is not enforced on them`);
   }
   const manifest = loadManifest(outDir);
-  const repoRoot2 = opts.repo ?? manifest?.repo;
+  const repoRoot2 = opts.repo ?? indexedRepo(outDir, manifest);
   if (opts.complete && repoRoot2) {
     const unreadable = unreadableClaimCitations(text, repoRoot2);
     if (unreadable.length) errors.push(`--complete: empty or unreadable claim excerpt(s): ${unreadable.join(", ")} \u2014 these cited claims cannot be verified`);
@@ -32014,8 +32132,8 @@ function runImpact(outDir, target, depth = Infinity) {
 }
 
 // src/delta.ts
-import { join as join39, relative as relative12, isAbsolute as isAbsolute12 } from "path";
-import { statSync as statSync14 } from "fs";
+import { join as join39, relative as relative12, isAbsolute as isAbsolute13 } from "path";
+import { statSync as statSync15 } from "fs";
 var DEFAULT_DEPTH = 2;
 function withEntries(res) {
   return { ...res, modules: res.modules.map((m) => ({ ...m, entry: `encyclopedia/${m.slug}.md` })) };
@@ -32048,7 +32166,7 @@ function runDelta(outDir, repo, opts) {
     }
   }
   const outRel = relative12(repo, outDir);
-  if (!isAbsolute12(outRel) && !outRel.startsWith("..")) {
+  if (!isAbsolute13(outRel) && !outRel.startsWith("..")) {
     const prefix = outRel.replace(/\/+$/, "") + "/";
     files = files.filter((f) => f.path !== outRel && !f.path.startsWith(prefix));
   }
@@ -32071,7 +32189,7 @@ function runDelta(outDir, repo, opts) {
       const abs = join39(repo, f.path);
       let text;
       try {
-        const st = statSync14(abs);
+        const st = statSync15(abs);
         if (!st.isFile()) continue;
         if (st.size > maxBytes) {
           if (manifest.fileHashes[f.path] !== void 0) stale.push(f.path);
@@ -32126,7 +32244,8 @@ function gatherEvidence(repo, rels, headLines = HEAD_LINES) {
       rel: rel2,
       lines: lines.length,
       exported,
-      head: lines.slice(0, headLines).join("\n"),
+      // Numbered, so a `[file:line]` citation is read off rather than counted.
+      head: lines.slice(0, headLines).map((l, i2) => `${i2 + 1}	${l}`).join("\n"),
       headTo: Math.min(lines.length, headLines)
     });
   }
