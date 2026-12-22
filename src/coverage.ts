@@ -47,11 +47,16 @@ export function reducedSymbolsNote(files: FileRecord[]): string | undefined {
   );
 }
 
+// Files left out, as opposed to files read with less precision.
+export function isPartialNote(note: string): boolean {
+  return note.includes(PARTIAL);
+}
+
 export function coverageNotes(manifest: Manifest | undefined): string[] {
-  return (manifest?.notes ?? []).filter((n) => n.includes(PARTIAL) || n.startsWith(REDUCED));
+  return (manifest?.notes ?? []).filter((n) => isPartialNote(n) || n.startsWith(REDUCED));
 }
 
 // The one hole that makes a "no match" unreliable for the whole repo.
 export function isCapped(manifest: Manifest | undefined): boolean {
-  return (manifest?.notes ?? []).some((n) => n.includes(PARTIAL) && n.includes("--max-files"));
+  return (manifest?.notes ?? []).some((n) => isPartialNote(n) && n.includes("--max-files"));
 }

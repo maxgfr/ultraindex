@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { SCHEMA_VERSION, EXTRACTOR_VERSION } from "./types.js";
 import type { ExtractionCache, Graph, Manifest, SymbolIndex } from "./types.js";
@@ -39,6 +39,50 @@ export function indexExists(outDir: string): boolean {
   return readIfExists(indexPaths(outDir).graph) !== undefined;
 }
 
+// First line of every INDEX.md this tool renders (render/index-md.ts).
+const INDEX_TITLE = /^# .* — ultraindex map\r?\n/;
+
+// Was this directory written by `build`, by any version of it? A person may keep
+// notes in docs/ultraindex/, INDEX.md included: the name proves nothing.
+function holdsIndex(outDir: string): boolean {
+  const { graph, manifest, index } = indexPaths(outDir);
+  const versioned = [graph, manifest].some((p) => {
+    try {
+      const doc = JSON.parse(readIfExists(p) ?? "null") as { schemaVersion?: unknown } | null;
+      return typeof doc?.schemaVersion === "number";
+    } catch {
+      return false;
+    }
+  });
+  return versioned || INDEX_TITLE.test(readIfExists(index) ?? "");
+}
+
+// The index directory when --out does not name one: <base>/.ultraindex, unless
+// the only index is in <base>/docs/ultraindex.
+export function defaultIndexDir(base: string): string {
+  const dotted = join(base, ".ultraindex");
+  const docs = join(base, "docs", "ultraindex");
+  return !holdsIndex(dotted) && holdsIndex(docs) ? docs : dotted;
+}
+
+// The files `build` replaces or deletes that are already there and that it did
+// not write. An index owns its artifacts; anywhere else such a file is someone's.
+export function foreignArtifacts(outDir: string): string[] {
+  if (holdsIndex(outDir)) return [];
+  const { encyclopedia: _merged, gitignore: _spliced, ...replaced } = indexPaths(outDir);
+  return Object.values(replaced).filter((p) => existsSync(p)).sort();
+}
+
+export function assertBuildable(outDir: string): void {
+  const foreign = foreignArtifacts(outDir);
+  if (foreign.length) {
+    throw new Error(
+      `${foreign.join(", ")} was not written by ultraindex and would be replaced — ` +
+        "move it, or choose another directory with --out. Nothing was written",
+    );
+  }
+}
+
 export function loadGraph(outDir: string): Graph | undefined {
   const raw = readIfExists(indexPaths(outDir).graph);
   if (raw === undefined) return undefined;
@@ -64,16 +108,23 @@ export function loadManifest(outDir: string): Manifest | undefined {
 // The repo an index describes. An index inside its repo is located from where it
 // sits NOW: a committed index carries the absolute path of the machine that
 // built it, and in a second worktree that path still exists and is the wrong
-// tree. The recorded path serves an out-of-tree index.
+// tree. That holds when every recorded file moved, so a directory with anything
+// of its own beside the index is a checkout. The recorded path serves an
+// out-of-tree index, or one copied away alone.
 export function indexedRepo(outDir: string, manifest = loadManifest(outDir)): string | undefined {
   if (!manifest) return undefined;
   const { out, repo, fileHashes } = manifest;
   if (out && !isAbsolute(out)) {
     const root = resolve(outDir, ...out.split(/[\\/]/).map(() => ".."));
     const files = Object.keys(fileHashes);
-    if (resolve(root, out) === resolve(outDir) && (!files.length || files.some((rel) => existsSync(join(root, rel))))) return root;
+    if (resolve(root, out) === resolve(outDir) && (!files.length || files.some((rel) => existsSync(join(root, rel))) || hasOtherContent(root, out))) return root;
   }
   return existsSync(repo) ? repo : undefined;
+}
+
+function hasOtherContent(root: string, out: string): boolean {
+  const top = out.split(/[\\/]/)[0];
+  return readdirSync(root).some((name) => name !== top && (name === ".git" || !name.startsWith(".")));
 }
 
 // Changed files `build` would still take from its cache: same size and mtime,

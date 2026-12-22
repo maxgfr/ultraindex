@@ -19,7 +19,7 @@ const repoProp: JsonSchemaProp = {
 };
 const outProp: JsonSchemaProp = {
   type: "string",
-  description: "The index directory. Defaults to <repo>/.ultraindex, then <repo>/docs/ultraindex, whichever exists.",
+  description: "The index directory. Defaults to <repo>/.ultraindex, then <repo>/docs/ultraindex, whichever holds an index.",
 };
 const depthProp: JsonSchemaProp = { type: "number", description: "How many graph hops to follow (default: unbounded)." };
 const budgetProp: JsonSchemaProp = {

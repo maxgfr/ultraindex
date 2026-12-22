@@ -18,7 +18,7 @@ import { runVerify, applyVerdicts, formatVerifyReport, VERIFY_MAX } from "./veri
 import { runDossier, runAsk } from "./explain.js";
 import { listPhases, orchestrateRun } from "./orchestrate.js";
 import { phaseSpec } from "./orchestrate-templates.js";
-import { hiddenFromCache, indexedRepo, indexExists, loadGraph, loadManifest } from "./store.js";
+import { assertBuildable, defaultIndexDir, hiddenFromCache, indexedRepo, indexExists, loadGraph, loadManifest } from "./store.js";
 import type { Manifest } from "./types.js";
 import { coverageNotes } from "./coverage.js";
 import { runStdioServer } from "./mcp/stdio.js";
@@ -112,7 +112,7 @@ Commands:
 Options:
   --repo <dir>      Repo to index / check / read source from  (default: .); on
                     read commands also where the default --out is looked up
-  --out <dir>       Index output dir   (default: <repo>/.ultraindex, else docs/ultraindex if present)
+  --out <dir>       Index output dir   (default: <repo>/.ultraindex, else docs/ultraindex if it holds an index)
   --include <glob>  Only index paths matching (comma-separated globs)
   --exclude <glob>  Skip paths matching (comma-separated globs)
   --max-bytes <n>   Skip files larger than n bytes                (default: 1 MiB)
@@ -387,15 +387,9 @@ function splitList(s: string | undefined): string[] | undefined {
   return parts.length ? parts : undefined;
 }
 
-// Resolve the index directory: explicit --out wins; else <base>/.ultraindex if
-// it exists, else <base>/docs/ultraindex if it exists, else default .ultraindex.
+// Resolve the index directory: explicit --out wins, else where the index is.
 function resolveOut(p: Parsed, base: string): string {
-  if (p.values.out) return resolve(p.values.out);
-  const dotted = join(base, ".ultraindex");
-  if (existsSync(dotted)) return dotted;
-  const docs = join(base, "docs", "ultraindex");
-  if (existsSync(docs)) return docs;
-  return dotted;
+  return p.values.out ? resolve(p.values.out) : defaultIndexDir(base);
 }
 
 // Repo root for read commands: explicit --repo wins; else the repo the index
@@ -415,6 +409,12 @@ async function cmdBuild(p: Parsed): Promise<void> {
   if (maxBytes !== undefined && (!Number.isFinite(maxBytes) || maxBytes <= 0)) fail("invalid --max-bytes");
   const maxFiles = p.values["max-files"] ? Number(p.values["max-files"]) : undefined;
   if (maxFiles !== undefined && (!Number.isInteger(maxFiles) || maxFiles <= 0)) fail("invalid --max-files");
+
+  try {
+    assertBuildable(out); // before the grammars are downloaded
+  } catch (e) {
+    fail((e as Error).message);
+  }
 
   // Load the tree-sitter grammars once, up front — the only async step; the scan
   // pipeline itself stays synchronous and parses against the warmed grammars.
@@ -868,10 +868,11 @@ function cmdVerify(p: Parsed): void {
   const answerPath = resolve(answer);
   const dir = dirname(answerPath);
 
+  if (!existsSync(answerPath)) fail(`answer file not found: ${answerPath}`);
   if (p.values.apply) {
     let res;
     try {
-      res = applyVerdicts(dir, p.values.apply.split(",").map(f => resolve(f.trim())));
+      res = applyVerdicts(dir, p.values.apply.split(",").map(f => resolve(f.trim())), { answerPath });
       if (p.bools.has("complete")) {
         const out = resolveOut(p, resolve(p.values.repo ?? "."));
         const gate = checkAnswer(out, answerPath, { complete: true, repo: resolveRepoRoot(p, out) });
@@ -886,7 +887,6 @@ function cmdVerify(p: Parsed): void {
     return;
   }
 
-  if (!existsSync(answerPath)) fail(`answer file not found: ${answerPath}`);
   const out = resolveOut(p, resolve(p.values.repo ?? "."));
   const repo = resolveRepoRoot(p, out);
   const maxVerify = p.values["max-verify"] !== undefined ? Number(p.values["max-verify"]) : undefined;

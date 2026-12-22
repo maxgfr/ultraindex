@@ -24,9 +24,15 @@ const EXT_TOKEN = /\[((?:[^[\]\n]|\[(?:[^[\]\n]|\[[^\]\n]*\])*\])*?\.[A-Za-z0-9]
 const SIMPLE_TOKEN = /\[([^[\]\n]+)\]/g;
 const LINE_SUFFIX = /:(\d+)(?:-(\d+))?$/;
 
-// Looks like a file path worth resolving: has a slash, or a filename.ext shape.
+// `[Dockerfile:42]`, `[.gitignore:3]`, `[app.properties:7]`: one word with a line
+// number names a line of a file whatever its extension, if it has one. A host with
+// its port, a clock time and a standard's number have the same shape and are prose.
+const LINE_OF_FILE = /^(?!(?:localhost|RFC|ISO|PEP|ISBN):)[^\s:]*[A-Za-z][^\s:]*:\d+(?:-\d+)?$/;
+
+// Looks like a file path worth resolving: has a slash, a filename.ext shape, or a
+// line number.
 function looksLikePath(s: string): boolean {
-  return /\//.test(s) || /\.[A-Za-z0-9]{1,8}(:\d|$)/.test(s);
+  return /\//.test(s) || /\.[A-Za-z0-9]{1,8}(:\d|$)/.test(s) || LINE_OF_FILE.test(s);
 }
 
 // Blank out regions where a `[file:line]` is NOT a load-bearing reference: fenced
@@ -80,15 +86,20 @@ export interface CitationCheck {
 
 // Validate citations against the index's file/line table. A token with a slash
 // or a line number is an intended citation and MUST resolve — `[server.ts:42]`
-// names a line of a root file, not a product. A bare token that doesn't resolve
-// is prose (e.g. `[Node.js]`) and ignored, so ordinary writing doesn't trip the gate.
+// and `[Dockerfile:42]` name a line of a root file, not a product. A bare token
+// that doesn't resolve is prose (e.g. `[Node.js]`) and ignored, so ordinary
+// writing doesn't trip the gate.
 export function checkCitations(text: string, fileLines: Map<string, number>): CitationCheck {
   const resolved: Citation[] = [];
   const unresolved: { citation: Citation; reason: string }[] = [];
   for (const c of parseCitations(text)) {
     const lines = fileLines.get(c.path);
     if (lines === undefined) {
-      if (c.path.includes("/") || (c.start !== undefined && /\.[A-Za-z][A-Za-z0-9]*$/.test(c.path))) unresolved.push({ citation: c, reason: "no such file in the index" });
+      // A letter in the extension tells `[server.ts:42]` from `[127.0.0.1:8080]`.
+      const named = c.start !== undefined && (/\.[A-Za-z][A-Za-z0-9]*$/.test(c.path) || LINE_OF_FILE.test(c.raw));
+      if (c.path.includes("/") || named) unresolved.push({ citation: c, reason: "no such file in the index" });
+      // `[a.ts:4,9]`, `[a.ts:4-]`: a line reference nothing can check.
+      else if (c.start === undefined && /\.[A-Za-z][A-Za-z0-9]*:\d[\d\s,;:\u2013-]*$/.test(c.path)) unresolved.push({ citation: c, reason: "not a line or a line range — use [path:line] or [path:start-end]" });
       continue; // bare non-resolving token → prose, ignore
     }
     if (c.start !== undefined && (c.start < 1 || c.start > lines)) {

@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type { ClaimEvidencePair, Verdict, VerdictKind, VerifyResult } from "./types.js";
 import { parseCitations, type Citation } from "./cite.js";
 import { shortHash } from "./engine.js";
@@ -203,10 +203,59 @@ export function buildClaimPairs(answerText: string, repo: string, opts: { comple
   return pairs;
 }
 
+// The same pairs with ids that carry a fingerprint of the claim and of every
+// excerpt it cites: `C2-1f3a9c2e`. A verdict row may bring nothing but a claimId, a
+// citation and a verdict; when the claim or its source is rewritten the id
+// changes, so an earlier verdict cannot be read as a judgement of the new text.
+export function bindClaimIds(pairs: ClaimEvidencePair[]): ClaimEvidencePair[] {
+  const content = new Map<string, string>();
+  for (const p of pairs) content.set(p.claimId, `${content.get(p.claimId) ?? p.claim}\u0000${p.citation}\u0000${p.digest}`);
+  return pairs.map((p) => ({ ...p, claimId: `${p.claimId}-${shortHash(content.get(p.claimId)!)}` }));
+}
+
 // A syntactically valid citation to an empty/unreadable excerpt is not an
 // adjudicable pair. Complete mode must reject it, not shrink its denominator.
 export function unreadableClaimCitations(answerText: string, repo: string): string[] {
   return [...new Set(claimPairs(answerText).flatMap(({ parse }) => parseCitations(parse).filter(c => !readExcerpt(repo, c)).map(c => c.raw)))];
+}
+
+// The files verify keeps next to an answer, and how each one is recognized.
+const WORKLIST_TITLE = "# Verification worklist";
+
+function isGenerated(path: string): boolean {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return false;
+  }
+  if (path.endsWith(".md")) return text.startsWith(WORKLIST_TITLE);
+  try {
+    const doc = JSON.parse(text) as { answer?: unknown; pairs?: unknown; ok?: unknown } | null;
+    if (basename(path) === "VERIFY.json") return typeof doc?.ok === "boolean" && typeof doc.pairs === "number";
+    return typeof doc?.answer === "string" && Array.isArray(doc.pairs);
+  } catch {
+    return false;
+  }
+}
+
+// Refuse, before the first write, to replace a file verify did not write: the
+// names are fixed, so one of them can be the answer itself or somebody's notes.
+function assertWritable(dir: string, names: string[], answerPath?: string): void {
+  const answer = answerPath === undefined ? undefined : statSync(answerPath, { throwIfNoEntry: false });
+  for (const name of names) {
+    const path = join(dir, name);
+    const link = lstatSync(path, { throwIfNoEntry: false });
+    if (!link) continue;
+    const st = statSync(path, { throwIfNoEntry: false });
+    // By file identity: a link or, on some disks, another case names the same file.
+    if (st && answer && st.dev === answer.dev && st.ino === answer.ino) {
+      throw new Error(`the answer is ${path}, which verify writes itself — rename the answer. Nothing was written`);
+    }
+    if (!link.isFile() || !isGenerated(path)) {
+      throw new Error(`${path} was not written by verify and would be replaced — move it, or keep the answer in another directory. Nothing was written`);
+    }
+  }
 }
 
 // Regenerating a worklist replaces its generated batches, including when the
@@ -238,7 +287,7 @@ export function runVerify(answerPath: string, repo: string, opts: { maxVerify?: 
     const unreadable = unreadableClaimCitations(answer, repo);
     if (unreadable.length) throw new Error(`--complete: empty or unreadable claim excerpt(s): ${unreadable.join(", ")} — cite nonempty supporting source before verification`);
   }
-  const pairs = buildClaimPairs(answer, repo, { complete: opts.complete });
+  const pairs = bindClaimIds(buildClaimPairs(answer, repo, { complete: opts.complete }));
   const max = opts.complete ? pairs.length : Math.max(1, Math.floor(opts.maxVerify ?? VERIFY_MAX));
   const kept = pairs.length > max ? pairs.slice(0, max) : pairs;
   const coverage = { mode: opts.complete ? "complete" as const : "sampled" as const, total: pairs.length, selected: kept.length };
@@ -246,15 +295,16 @@ export function runVerify(answerPath: string, repo: string, opts: { maxVerify?: 
 
   const dir = dirname(answerPath);
   const todo = { answer: answerPath, coverage, pairs: kept.map((p) => ({ ...p, verdict: null as VerdictKind | null, note: "" })) };
+  const batches: { file: string; pairs: typeof todo.pairs }[] = [];
   if (opts.complete) {
     const size = opts.batchSize ?? VERIFY_MAX;
-    worklist.batches = [];
     for (let i = 0; i < todo.pairs.length; i += size) {
-      const file = `VERIFY.batch-${String(worklist.batches.length + 1).padStart(3, "0")}.todo.json`;
-      writeFileSync(join(dir, file), JSON.stringify({ answer: answerPath, coverage, pairs: todo.pairs.slice(i, i + size) }, null, 2));
-      worklist.batches.push(file);
+      batches.push({ file: `VERIFY.batch-${String(batches.length + 1).padStart(3, "0")}.todo.json`, pairs: todo.pairs.slice(i, i + size) });
     }
+    worklist.batches = batches.map((b) => b.file);
   }
+  assertWritable(dir, ["VERIFY.todo.json", "VERIFY.md", ...batches.map((b) => b.file)], answerPath);
+  for (const b of batches) writeFileSync(join(dir, b.file), JSON.stringify({ answer: answerPath, coverage, pairs: b.pairs }, null, 2));
   removeStaleBatches(dir, answerPath, worklist.batches ?? []);
   writeFileSync(join(dir, "VERIFY.todo.json"), JSON.stringify(todo, null, 2));
   writeFileSync(join(dir, "VERIFY.md"), renderWorklistMd(worklist, pairs.length, kept.length));
@@ -263,7 +313,7 @@ export function runVerify(answerPath: string, repo: string, opts: { maxVerify?: 
 
 function renderWorklistMd(wl: VerifyWorklist, total: number, kept: number): string {
   const out: string[] = [];
-  out.push(`# Verification worklist`);
+  out.push(WORKLIST_TITLE);
   out.push("");
   out.push(
     `For each pair, open the cited excerpt and judge whether it **supports** the claim. ` +
@@ -289,7 +339,7 @@ function renderWorklistMd(wl: VerifyWorklist, total: number, kept: number): stri
 // Load the pairs `verify` captured in VERIFY.todo.json, keyed by claimId+citation,
 // so an incoming verdict row that omits the worklist fields can be reunited with the
 // evidence the worklist recorded. Absent/corrupt todo ⇒ undefined (no backfill).
-function loadTodoPairs(dir: string): Map<string, ClaimEvidencePair> | undefined {
+function loadTodo(dir: string): { answer?: string; total?: number; pairs: Map<string, ClaimEvidencePair> } | undefined {
   const p = join(dir, "VERIFY.todo.json");
   if (!existsSync(p)) return undefined;
   let todo: any;
@@ -302,7 +352,7 @@ function loadTodoPairs(dir: string): Map<string, ClaimEvidencePair> | undefined 
   const map = new Map<string, ClaimEvidencePair>();
   for (const p2 of pairs) {
     if (!p2 || typeof p2.claimId !== "string" || typeof p2.citation !== "string") continue;
-    map.set(`${p2.claimId} ${p2.citation}`, {
+    map.set(`${p2.claimId}\u0000${p2.citation}`, {
       claimId: p2.claimId,
       claim: typeof p2.claim === "string" ? p2.claim : "",
       citation: p2.citation,
@@ -310,13 +360,19 @@ function loadTodoPairs(dir: string): Map<string, ClaimEvidencePair> | undefined 
       digest: typeof p2.digest === "string" ? p2.digest : "",
     });
   }
-  return map;
+  return {
+    answer: typeof todo?.answer === "string" ? todo.answer : undefined,
+    total: typeof todo?.coverage?.total === "number" ? todo.coverage.total : undefined,
+    pairs: map,
+  };
 }
 
 // Phase B — read an agent-filled verdicts file (a `{ pairs: Verdict[] }` object
-// or a bare `Verdict[]`), validate it, reduce to a VerifyResult, and persist
-// VERIFY.json in `dir` (the answer's directory) for `check --semantic` / render.
-export function applyVerdicts(dir: string, verdictsPath: string | string[]): VerifyResult {
+// or a bare `Verdict[]`), validate it against the current worklist, reduce to a
+// VerifyResult, and persist VERIFY.json in `dir` (the answer's directory) for
+// `check --semantic` / render. Throws, leaving VERIFY.json as it was, when a row
+// is unreadable or judges something the worklist does not hold.
+export function applyVerdicts(dir: string, verdictsPath: string | string[], opts: { answerPath?: string } = {}): VerifyResult {
   const list: any[] = [];
   try {
     for (const file of typeof verdictsPath === "string" ? [verdictsPath] : verdictsPath) {
@@ -338,7 +394,17 @@ export function applyVerdicts(dir: string, verdictsPath: string | string[]): Ver
   // persists, so the gate is unchanged in strength — a genuinely drifted or doctored
   // excerpt still fails re-validation. If the todo is absent or has no matching pair
   // we backfill nothing, so today's fail-closed behavior is preserved.
-  const todoPairs = loadTodoPairs(dir);
+  const todo = loadTodo(dir);
+  // By name: the worklist sits next to its answer, and the directory may have moved.
+  if (todo?.answer && opts.answerPath && basename(todo.answer) !== basename(opts.answerPath)) {
+    throw new Error(`VERIFY.todo.json is the worklist of ${todo.answer} — run \`verify --answer ${opts.answerPath}\` and adjudicate that worklist`);
+  }
+  // A claim that only moved keeps its fingerprint, and a row that kept its claim and
+  // excerpt is recognized by them: neither depends on the claim's position.
+  const mark = (claimId: string, citation: string): string => JSON.stringify([/-([0-9a-f]+)$/.exec(claimId)?.[1], citation]);
+  const byMark = new Map([...(todo?.pairs.values() ?? [])].filter((p) => p.claimId.includes("-")).map((p) => [mark(p.claimId, p.citation), p]));
+  const content = (p: { claim: string; citation: string; digest: string }): string => JSON.stringify([p.claim, p.citation, p.digest]);
+  const byContent = new Map([...(todo?.pairs.values() ?? [])].map((p) => [content(p), p]));
   const backfill = (row: any, field: keyof ClaimEvidencePair, src: ClaimEvidencePair | undefined): string => {
     if (typeof row[field] === "string" && row[field] !== "") return row[field] as string;
     return src ? (src[field] as string) : "";
@@ -357,12 +423,24 @@ export function applyVerdicts(dir: string, verdictsPath: string | string[]): Ver
       errors.push(`${v.claimId} (${v.citation}): invalid verdict ${JSON.stringify(v.verdict)} — use exactly one of ${VALID_VERDICTS.join(", ")}`);
       return;
     }
-    const key = JSON.stringify([v.claimId, v.citation]);
-    if (seen.has(key)) { errors.push(`duplicate pair ${v.claimId} (${v.citation})`); return; }
+    let src = todo?.pairs.get(`${v.claimId}\u0000${v.citation}`) ?? byMark.get(mark(v.claimId, v.citation));
+    // The id and the text must name the same pair: a row whose text is another
+    // claim's would lend its verdict to this one.
+    const differs = (["claim", "digest"] as const).some((f) => typeof v[f] === "string" && v[f] !== "" && src !== undefined && v[f] !== src[f]);
+    if (!src || differs) src = byContent.get(content(v));
+    if (todo && !src) {
+      errors.push(
+        `${v.claimId} (${v.citation}): ${differs ? "its claim or excerpt is not the one in" : "not in"} the current VERIFY.todo.json — ` +
+          "the claim or its source changed since this verdict; adjudicate the current worklist",
+      );
+      return;
+    }
+    const claimId = src?.claimId ?? v.claimId;
+    const key = JSON.stringify([claimId, v.citation]);
+    if (seen.has(key)) { errors.push(`duplicate pair ${claimId} (${v.citation})`); return; }
     seen.add(key);
-    const src = todoPairs?.get(`${v.claimId} ${v.citation}`);
     verdicts.push({
-      claimId: v.claimId,
+      claimId,
       claim: backfill(v, "claim", src),
       citation: v.citation,
       path: backfill(v, "path", src),
@@ -375,6 +453,22 @@ export function applyVerdicts(dir: string, verdictsPath: string | string[]): Ver
     throw new Error(`verdicts file has ${errors.length} problem(s):\n  - ${errors.join("\n  - ")}`);
   }
   const result = reduceVerdicts(verdicts);
+  // A pass says every claim of the worklist was judged. One nobody judged, or one
+  // with no excerpt to judge, is a failure and not a detail.
+  const open = [...(todo?.pairs.values() ?? [])].filter((p) => !seen.has(JSON.stringify([p.claimId, p.citation])));
+  const blind = verdicts.filter((v) => !v.claim || !v.digest);
+  const problems = [
+    open.length ? `${open.length} of ${todo!.pairs.size} worklist pair(s) have no verdict: ${open.slice(0, 5).map((p) => `${p.claimId} (${p.citation})`).join(", ")}${open.length > 5 ? ", …" : ""}` : undefined,
+    !verdicts.length && !todo ? "no verdict, and no VERIFY.todo.json to say what had to be judged" : undefined,
+    blind.length ? `${blind.length} verdict(s) carry no claim or excerpt and there is no worklist to read them from — run \`verify --answer\` again` : undefined,
+  ].filter((p): p is string => p !== undefined);
+  if (problems.length) {
+    result.ok = false;
+    result.problems = problems;
+    result.unadjudicated = [...new Set([...result.unadjudicated, ...open.map((p) => p.claimId)])];
+  }
+  if (todo?.total !== undefined && todo.total > todo.pairs.size) result.sampled = { selected: todo.pairs.size, total: todo.total };
+  assertWritable(dir, ["VERIFY.json"], opts.answerPath);
   writeFileSync(join(dir, "VERIFY.json"), JSON.stringify({ ...result, verdicts }, null, 2));
   return result;
 }
@@ -442,20 +536,24 @@ export function revalidateVerdicts(verdicts: Verdict[], repo: string): { claimId
 
 // Fold per-pair verdicts into pass/fail. A claim FAILS if a cited excerpt
 // REFUTES it, or if every fully-adjudicated citation is `unsupported`. Pairs
-// still missing a verdict are reported as unadjudicated (warn, not fail).
+// still missing a verdict are reported as unadjudicated (warn, not fail). A claim
+// is its id AND its text: rows that share an id but not a text are two claims, and
+// one is never backed by the other's citation.
 export function reduceVerdicts(verdicts: Verdict[]): VerifyResult {
   const counts: Record<VerdictKind, number> = { supported: 0, partial: 0, refuted: 0, unsupported: 0 };
   for (const v of verdicts) if (v.verdict && counts[v.verdict] !== undefined) counts[v.verdict]++;
 
   const byClaim = new Map<string, Verdict[]>();
   for (const v of verdicts) {
-    const g = byClaim.get(v.claimId) ?? [];
+    const key = JSON.stringify([v.claimId, v.claim]);
+    const g = byClaim.get(key) ?? [];
     g.push(v);
-    byClaim.set(v.claimId, g);
+    byClaim.set(key, g);
   }
   const failures: VerifyResult["failures"] = [];
   const unadjudicated: string[] = [];
-  for (const [claimId, group] of byClaim) {
+  for (const group of byClaim.values()) {
+    const { claimId } = group[0]!;
     const adjudicated = group.filter((g) => !!g.verdict);
     if (adjudicated.length < group.length) unadjudicated.push(claimId);
     const refuted = adjudicated.find((g) => g.verdict === "refuted");
@@ -497,6 +595,9 @@ export function formatVerifyReport(r: VerifyResult): string {
   lines.push(`  supported: ${r.supported} · partial: ${r.partial} · refuted: ${r.refuted} · unsupported: ${r.unsupported}`);
   for (const f of r.failures.slice(0, 12)) lines.push(`  ✗ ${f.claimId} (${f.citation}): ${f.verdict}${f.note ? " — " + f.note : ""}`);
   if (r.unadjudicated.length) lines.push(`  ⚠ ${r.unadjudicated.length} claim(s) not fully adjudicated: ${r.unadjudicated.join(", ")}`);
-  lines.push(r.ok ? `  ✓ every claim is backed by its cited excerpt` : `  ✗ some claims are refuted or unsupported`);
+  for (const p of r.problems ?? []) lines.push(`  ✗ ${p}`);
+  if (r.sampled) lines.push(`  ⚠ a sample: ${r.sampled.selected} of the answer's ${r.sampled.total} pair(s) are in the worklist — use --complete for all of them`);
+  if (!r.ok) lines.push(r.failures.length ? `  ✗ some claims are refuted or unsupported` : `  ✗ not every claim is adjudicated`);
+  else lines.push(r.pairs ? `  ✓ every claim ${r.sampled ? "of the sample" : "of the worklist"} is backed by its cited excerpt` : `  · the worklist holds no claim with a readable excerpt — nothing was verified`);
   return lines.join("\n");
 }

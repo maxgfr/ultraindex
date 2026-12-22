@@ -29744,12 +29744,24 @@ function parseRegions(text) {
   flushOrphan();
   return { regions, ok: true };
 }
+function collectHuman(regions) {
+  const bodies = /* @__PURE__ */ new Map();
+  let duplicate;
+  for (const r of regions) {
+    if (r.type !== "human") continue;
+    let key = r.key;
+    if (bodies.has(key) && bodies.get(key) !== r.body) {
+      duplicate = r.key;
+      key = `${r.key}-dup-${shortHash(r.body)}`;
+      while (bodies.has(key) && bodies.get(key) !== r.body) key += "x";
+    }
+    bodies.set(key, r.body);
+  }
+  return { bodies, duplicate };
+}
 function humanBodies(text) {
-  const out2 = /* @__PURE__ */ new Map();
   const { regions, ok } = parseRegions(text);
-  if (!ok) return out2;
-  for (const r of regions) if (r.type === "human") out2.set(r.key, r.body);
-  return out2;
+  return ok ? collectHuman(regions).bodies : /* @__PURE__ */ new Map();
 }
 function mergeEntry(spec, existing, migrated) {
   const specKeys = new Set(spec.filter((r) => r.type === "human").map((r) => r.key));
@@ -29766,15 +29778,9 @@ function mergeEntry(spec, existing, migrated) {
         conflict: "unparseable region fences \u2014 kept existing entry, refused to rewrite"
       };
     }
-    for (const r of parsed2.regions) {
-      if (r.type !== "human") continue;
-      if (existingHuman.has(r.key) && existingHuman.get(r.key) !== r.body) {
-        existingHuman.set(`${r.key}-dup-${shortHash(r.body)}`, r.body);
-        dupConflict = `duplicate human region key "${r.key}" \u2014 preserved both bodies`;
-      } else {
-        existingHuman.set(r.key, r.body);
-      }
-    }
+    const { bodies, duplicate } = collectHuman(parsed2.regions);
+    existingHuman = bodies;
+    if (duplicate) dupConflict = `duplicate human region key "${duplicate}" \u2014 preserved both bodies`;
   }
   const migratedKeysUsed = [];
   const out2 = spec.map((r) => {
@@ -30341,7 +30347,7 @@ function syncEntries(outDir, entries, prevModules, hashes) {
 }
 
 // src/store.ts
-import { existsSync as existsSync15, statSync as statSync14 } from "fs";
+import { existsSync as existsSync15, readdirSync as readdirSync5, statSync as statSync14 } from "fs";
 import { isAbsolute as isAbsolute11, join as join33, resolve as resolve13 } from "path";
 function indexPaths(outDir) {
   return {
@@ -30360,6 +30366,32 @@ function indexPaths(outDir) {
 }
 function indexExists(outDir) {
   return readIfExists(indexPaths(outDir).graph) !== void 0;
+}
+var INDEX_TITLE = /^# .* — ultraindex map\r?\n/;
+function holdsIndex(outDir) {
+  const { graph, manifest, index } = indexPaths(outDir);
+  const versioned = [graph, manifest].some((p) => {
+    try {
+      const doc = JSON.parse(readIfExists(p) ?? "null");
+      return typeof doc?.schemaVersion === "number";
+    } catch {
+      return false;
+    }
+  });
+  return versioned || INDEX_TITLE.test(readIfExists(index) ?? "");
+}
+function foreignArtifacts(outDir) {
+  if (holdsIndex(outDir)) return [];
+  const { encyclopedia: _merged, gitignore: _spliced, ...replaced } = indexPaths(outDir);
+  return Object.values(replaced).filter((p) => existsSync15(p)).sort();
+}
+function assertBuildable(outDir) {
+  const foreign = foreignArtifacts(outDir);
+  if (foreign.length) {
+    throw new Error(
+      `${foreign.join(", ")} was not written by ultraindex and would be replaced \u2014 move it, or choose another directory with --out. Nothing was written`
+    );
+  }
 }
 function loadGraph(outDir) {
   const raw = readIfExists(indexPaths(outDir).graph);
@@ -30387,9 +30419,13 @@ function indexedRepo(outDir, manifest = loadManifest(outDir)) {
   if (out2 && !isAbsolute11(out2)) {
     const root = resolve13(outDir, ...out2.split(/[\\/]/).map(() => ".."));
     const files = Object.keys(fileHashes);
-    if (resolve13(root, out2) === resolve13(outDir) && (!files.length || files.some((rel2) => existsSync15(join33(root, rel2))))) return root;
+    if (resolve13(root, out2) === resolve13(outDir) && (!files.length || files.some((rel2) => existsSync15(join33(root, rel2))) || hasOtherContent(root, out2))) return root;
   }
   return existsSync15(repo) ? repo : void 0;
+}
+function hasOtherContent(root, out2) {
+  const top = out2.split(/[\\/]/)[0];
+  return readdirSync5(root).some((name2) => name2 !== top && (name2 === ".git" || !name2.startsWith(".")));
 }
 function loadSymbols(outDir) {
   const raw = readIfExists(indexPaths(outDir).symbols);
@@ -30776,15 +30812,19 @@ function reducedSymbolsNote(files) {
   if (!missing.length) return void 0;
   return `${REDUCED} \u2014 no tree-sitter grammar loaded for ${missing.join(", ")}; those symbols and calls come from the regex extractor. Run \`ultraindex grammars pull\` online, then \`ultraindex build\``;
 }
+function isPartialNote(note) {
+  return note.includes(PARTIAL);
+}
 function coverageNotes(manifest) {
-  return (manifest?.notes ?? []).filter((n) => n.includes(PARTIAL) || n.startsWith(REDUCED));
+  return (manifest?.notes ?? []).filter((n) => isPartialNote(n) || n.startsWith(REDUCED));
 }
 function isCapped(manifest) {
-  return (manifest?.notes ?? []).some((n) => n.includes(PARTIAL) && n.includes("--max-files"));
+  return (manifest?.notes ?? []).some((n) => isPartialNote(n) && n.includes("--max-files"));
 }
 
 // src/build.ts
 function runBuild(opts, builtAt) {
+  assertBuildable(opts.out);
   const cache = opts.noCache ? void 0 : loadCache(opts.out);
   const scan2 = scanRepo(opts.repo, {
     include: opts.include,
@@ -30922,15 +30962,16 @@ function runBuild(opts, builtAt) {
 import { dirname as dirname12, join as join37 } from "path";
 
 // src/verify.ts
-import { existsSync as existsSync16, readFileSync as readFileSync24, readdirSync as readdirSync5, unlinkSync, writeFileSync as writeFileSync8 } from "fs";
-import { dirname as dirname10, join as join34, resolve as resolve14 } from "path";
+import { existsSync as existsSync16, lstatSync as lstatSync5, readFileSync as readFileSync24, readdirSync as readdirSync6, statSync as statSync15, unlinkSync, writeFileSync as writeFileSync8 } from "fs";
+import { basename as basename9, dirname as dirname10, join as join34, resolve as resolve14 } from "path";
 
 // src/cite.ts
 var EXT_TOKEN = /\[((?:[^[\]\n]|\[(?:[^[\]\n]|\[[^\]\n]*\])*\])*?\.[A-Za-z0-9]{1,8}(?::\d+(?:-\d+)?)?)\]/g;
 var SIMPLE_TOKEN = /\[([^[\]\n]+)\]/g;
 var LINE_SUFFIX = /:(\d+)(?:-(\d+))?$/;
+var LINE_OF_FILE = /^(?!(?:localhost|RFC|ISO|PEP|ISBN):)[^\s:]*[A-Za-z][^\s:]*:\d+(?:-\d+)?$/;
 function looksLikePath(s) {
-  return /\//.test(s) || /\.[A-Za-z0-9]{1,8}(:\d|$)/.test(s);
+  return /\//.test(s) || /\.[A-Za-z0-9]{1,8}(:\d|$)/.test(s) || LINE_OF_FILE.test(s);
 }
 function stripNonProse(text) {
   return text.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " ")).replace(/```[\s\S]*?```/g, (m) => m.replace(/[^\n]/g, " ")).replace(/~~~[\s\S]*?~~~/g, (m) => m.replace(/[^\n]/g, " ")).replace(/`[^`\n]*`/g, (m) => " ".repeat(m.length)).replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, (m, t) => looksLikePath(t.trim()) ? m : " ".repeat(m.length));
@@ -30967,7 +31008,9 @@ function checkCitations(text, fileLines) {
   for (const c2 of parseCitations(text)) {
     const lines = fileLines.get(c2.path);
     if (lines === void 0) {
-      if (c2.path.includes("/") || c2.start !== void 0 && /\.[A-Za-z][A-Za-z0-9]*$/.test(c2.path)) unresolved.push({ citation: c2, reason: "no such file in the index" });
+      const named = c2.start !== void 0 && (/\.[A-Za-z][A-Za-z0-9]*$/.test(c2.path) || LINE_OF_FILE.test(c2.raw));
+      if (c2.path.includes("/") || named) unresolved.push({ citation: c2, reason: "no such file in the index" });
+      else if (c2.start === void 0 && /\.[A-Za-z][A-Za-z0-9]*:\d[\d\s,;:\u2013-]*$/.test(c2.path)) unresolved.push({ citation: c2, reason: "not a line or a line range \u2014 use [path:line] or [path:start-end]" });
       continue;
     }
     if (c2.start !== void 0 && (c2.start < 1 || c2.start > lines)) {
@@ -31143,6 +31186,11 @@ function buildClaimPairs(answerText, repo, opts = {}) {
   }
   return pairs;
 }
+function bindClaimIds(pairs) {
+  const content = /* @__PURE__ */ new Map();
+  for (const p of pairs) content.set(p.claimId, `${content.get(p.claimId) ?? p.claim}\0${p.citation}\0${p.digest}`);
+  return pairs.map((p) => ({ ...p, claimId: `${p.claimId}-${shortHash(content.get(p.claimId))}` }));
+}
 function unreadableClaimCitations(answerText, repo) {
   return [...new Set(claimPairs(answerText).flatMap(({ parse }) => parseCitations(parse).filter((c2) => !readExcerpt(repo, c2)).map((c2) => c2.raw)))];
 }
@@ -31194,13 +31242,15 @@ function reduceVerdicts(verdicts) {
   for (const v of verdicts) if (v.verdict && counts[v.verdict] !== void 0) counts[v.verdict]++;
   const byClaim = /* @__PURE__ */ new Map();
   for (const v of verdicts) {
-    const g = byClaim.get(v.claimId) ?? [];
+    const key = JSON.stringify([v.claimId, v.claim]);
+    const g = byClaim.get(key) ?? [];
     g.push(v);
-    byClaim.set(v.claimId, g);
+    byClaim.set(key, g);
   }
   const failures = [];
   const unadjudicated = [];
-  for (const [claimId, group] of byClaim) {
+  for (const group of byClaim.values()) {
+    const { claimId } = group[0];
     const adjudicated = group.filter((g) => !!g.verdict);
     if (adjudicated.length < group.length) unadjudicated.push(claimId);
     const refuted = adjudicated.find((g) => g.verdict === "refuted");
@@ -31279,7 +31329,7 @@ function moduleEmbedText(m, files, prose) {
 }
 
 // src/find.ts
-import { join as join36, basename as basename9, extname as extname5 } from "path";
+import { join as join36, basename as basename10, extname as extname5 } from "path";
 
 // src/lex.ts
 var NON_ASCII2 = /[^\x00-\x7F]/;
@@ -31710,7 +31760,7 @@ function scoreModules(graph, query, prose, symbolNames, extraTerms, body2) {
     const labels = [
       splitIdentifier(m.slug).join(" "),
       splitIdentifier(m.path).join(" "),
-      ...members.map((f) => splitIdentifier(basename9(f.rel, extname5(f.rel))).join(" ")),
+      ...members.map((f) => splitIdentifier(basename10(f.rel, extname5(f.rel))).join(" ")),
       // An exported symbol name whose token form IS the whole query is as strong
       // a label as a matching basename — a query naming a function should lift its
       // module the same way its filename would.
@@ -31978,9 +32028,14 @@ function hashRepo(repo, outAbs, manifest) {
   const cache = new Map(
     Object.entries(manifest.fileHashes).map(([rel2, hash]) => [rel2, { hash, record: { rel: rel2, hash } }])
   );
-  const { files } = scanRepo(repo, { ...manifest.scan, out: outAbs, cache, fullHash: true });
-  return Object.fromEntries(files.map((f) => [f.rel, f.hash]));
+  const { files, capped, oversized } = scanRepo(repo, { ...manifest.scan, out: outAbs, cache, fullHash: true });
+  const partial = [
+    capped ? cappedNote(manifest.scan?.maxFiles ?? DEFAULT_MAX_FILES) : void 0,
+    oversizedNote(oversized ?? [], manifest.scan?.maxBytes ?? DEFAULT_MAX_BYTES2)
+  ].filter((n) => n !== void 0);
+  return { hashes: Object.fromEntries(files.map((f) => [f.rel, f.hash])), partial };
 }
+var DEFAULT_MAX_BYTES2 = 1024 * 1024;
 function runCheck(outDir, repo, opts = {}) {
   const errors = [];
   const warnings = [];
@@ -31993,7 +32048,7 @@ function runCheck(outDir, repo, opts = {}) {
   if (!graph || !manifest) {
     return { ok: false, stale: false, changed: [], added: [], removed: [], errors, warnings, proseStale, proseUnknown };
   }
-  const current = hashRepo(repo, outDir, manifest);
+  const { hashes: current, partial } = hashRepo(repo, outDir, manifest);
   const recorded = manifest.fileHashes;
   const changed = [];
   const added = [];
@@ -32056,7 +32111,9 @@ function runCheck(outDir, repo, opts = {}) {
       }
     }
   }
-  warnings.push(...coverageNotes(manifest));
+  warnings.push(...partial, ...coverageNotes(manifest).filter((n) => !isPartialNote(n)));
+  const newlyPartial = partial.length > 0 && manifest.version === VERSION && !coverageNotes(manifest).some(isPartialNote);
+  if (newlyPartial) warnings.push("the index was complete when it was built and no longer is \u2014 re-run `ultraindex build`");
   for (const slug of manifest.orphaned) {
     warnings.push(`orphaned prose kept at encyclopedia/_orphaned/${slug}.md \u2014 fold what still holds into the module that replaced it, then delete the file`);
   }
@@ -32068,7 +32125,7 @@ function runCheck(outDir, repo, opts = {}) {
       `${proseUnknown.length} enriched entr${proseUnknown.length === 1 ? "y" : "ies"} cannot be verified for freshness (${proseUnknown.slice(0, 5).join(", ")}) \u2014 no recorded source state, or one stamped without evidence because manifest.json was missing. Revising the prose earns a real stamp.`
     );
   }
-  const stale = changed.length + added.length + removed.length > 0;
+  const stale = changed.length + added.length + removed.length > 0 || newlyPartial;
   const proseBlocks = opts.prose === true && proseStale.length > 0;
   return {
     ok: errors.length === 0 && !stale && !proseBlocks,
@@ -32151,7 +32208,23 @@ function checkAnswer(outDir, answerPath, opts = {}) {
         }
         if (badRows.length > 12) errors.push(`--semantic: \u2026and ${badRows.length - 12} more unreadable verdict row(s)`);
       }
-      const recomputed = reduceVerdicts(rows);
+      const currentPairs = repoRoot2 ? bindClaimIds(buildClaimPairs(text, repoRoot2, { complete: opts.complete })) : [];
+      const pairKey = (p) => `${p.claim}\0${p.citation}\0${p.digest}`;
+      const idsOf = /* @__PURE__ */ new Map();
+      for (const p of currentPairs) idsOf.set(pairKey(p), [...idsOf.get(pairKey(p)) ?? [], p.claimId]);
+      const judged = rows.map((row2) => {
+        const ids = idsOf.get(pairKey(row2));
+        if (!ids) return row2;
+        const at = Math.max(0, ids.indexOf(row2.claimId));
+        const [claimId] = ids.splice(at, 1);
+        if (claimId === void 0) {
+          result.ok = false;
+          errors.push(`--semantic: VERIFY.json holds more than one verdict for [${row2.citation}] (${row2.claimId}) \u2014 keep one and re-run \`verify --apply <verdicts.json>\``);
+          return row2;
+        }
+        return { ...row2, claimId };
+      });
+      const recomputed = reduceVerdicts(judged);
       if (sem.ok !== recomputed.ok || sem.pairs !== recomputed.pairs || (sem.failures?.length ?? 0) !== recomputed.failures.length) {
         warnings.push("--semantic: VERIFY.json summary disagrees with its verdicts[] \u2014 verdict recomputed from the raw verdicts");
       }
@@ -32171,9 +32244,7 @@ function checkAnswer(outDir, answerPath, opts = {}) {
         (opts.complete ? errors : warnings).push("--semantic: repo root unknown (no --repo and no manifest) \u2014 excerpt re-validation skipped");
         if (opts.complete) result.ok = false;
       }
-      const currentPairs = repoRoot2 ? buildClaimPairs(text, repoRoot2, { complete: opts.complete }) : [];
       const expected = currentPairs.length;
-      const pairKey = (p) => `${p.claim}\0${p.citation}\0${p.digest}`;
       const adjudicated = new Set(rows.map(pairKey));
       const covered = currentPairs.filter((p) => adjudicated.has(pairKey(p))).length;
       result.coverage = { mode: opts.complete ? "complete" : "sampled", expected, covered };
@@ -32287,7 +32358,7 @@ function runImpact(outDir, target, depth = Infinity) {
 
 // src/delta.ts
 import { join as join39, relative as relative12, isAbsolute as isAbsolute13 } from "path";
-import { statSync as statSync15 } from "fs";
+import { statSync as statSync16 } from "fs";
 var DEFAULT_DEPTH = 2;
 function withEntries(res) {
   return { ...res, modules: res.modules.map((m) => ({ ...m, entry: `encyclopedia/${m.slug}.md` })) };
@@ -32343,7 +32414,7 @@ function runDelta(outDir, repo, opts) {
       const abs = join39(repo, f.path);
       let text;
       try {
-        const st = statSync15(abs);
+        const st = statSync16(abs);
         if (!st.isFile()) continue;
         if (st.size > maxBytes) {
           if (manifest.fileHashes[f.path] !== void 0) stale.push(f.path);

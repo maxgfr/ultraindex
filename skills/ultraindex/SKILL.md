@@ -41,7 +41,8 @@ install, no key. `<command> --help` lists that command's flags. Most take `--jso
 
 ## Start: is there an index, and is it current?
 
-The index is `.ultraindex/`, else `docs/ultraindex/`, at the repository root.
+The index is `.ultraindex/`, else `docs/ultraindex/`, at the repository root. A
+`docs/ultraindex/` with only the user's own notes is not one, and `build` keeps it.
 
     node …/ultraindex.mjs check --repo <dir> --json
 

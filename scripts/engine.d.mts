@@ -2566,6 +2566,11 @@ interface VerifyResult {
         note: string;
     }[];
     unadjudicated: string[];
+    problems?: string[];
+    sampled?: {
+        selected: number;
+        total: number;
+    };
     verdicts?: Verdict[];
 }
 

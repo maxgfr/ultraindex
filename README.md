@@ -351,11 +351,16 @@ ultraindex mcp     [--transport stdio|http] [--repo <dir>] [--allow-write] [--ma
 - **check** — report staleness + integrity + **grounding** (every `[file:line]`
   citation in your prose must resolve). With `--answer <file>`, validate that
   answer's citations instead; add `--semantic` to also fold the verify gate.
-  Non-zero exit ⇒ stale, broken, or ungrounded.
+  A file added since the build that `--max-files` or `--max-bytes` leaves out
+  makes a complete index stale and **PARTIAL**. Non-zero exit ⇒ stale, broken,
+  or ungrounded.
 - **verify** — the high-assurance gate *above* `check --answer`: emit a
   claim↔citation worklist, adjudicate each (supported / partial / refuted /
   unsupported), then `--apply` reduces the verdicts to a pass/fail — so a cited
-  excerpt must actually *support* its claim, not merely resolve.
+  excerpt must actually *support* its claim, not merely resolve. A verdict counts
+  for the claim and the excerpt it judged: rewrite either and it is refused. A
+  worklist pair left without a verdict fails. The files `verify` keeps next to the
+  answer (`VERIFY.*`) never replace one it did not write.
 - **orchestrate** — emit the multi-agent fan-out for the CURRENT index state
   into `<out>/orchestration/`: the dispatch contracts (`agents/*.md`, runnable
   by any host's subagents), a sequential `RUNBOOK.md` for a single agent, and —
@@ -368,6 +373,9 @@ ultraindex mcp     [--transport stdio|http] [--repo <dir>] [--allow-write] [--ma
 
 Default output is `<repo>/.ultraindex` (gitignored). Use `--out docs/ultraindex`
 to commit a PR-reviewable index — deterministic, byte-stable rebuilds keep diffs small.
+An index found in `docs/ultraindex` is then used and rebuilt there without `--out`.
+Notes of your own in that directory are not an index: `build` leaves them alone, and
+refuses an `--out` whose `INDEX.md`, `graph.json` or other artifact it did not write.
 
 A committed index holds only what a reviewer reads and what the read commands
 answer from on a fresh clone. `build` writes `<out>/.gitignore` so the rest

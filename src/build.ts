@@ -27,7 +27,7 @@ import { renderIndex } from "./render/index-md.js";
 import { renderMermaid } from "./render/mermaid.js";
 import { buildManifest, renderManifestJson } from "./render/manifest.js";
 import { syncEntries, type EntryInput } from "./entries.js";
-import { loadManifest, loadCache, indexPaths } from "./store.js";
+import { assertBuildable, loadManifest, loadCache, indexPaths } from "./store.js";
 import { writeFileIfChanged, removeFile, ensureDir } from "./output.js";
 import { renderSearchCache } from "./search.js";
 import { renderCallersCache } from "./callers.js";
@@ -42,8 +42,10 @@ export interface BuildResult {
 }
 
 // The full deterministic pipeline: scan → resolve → group → graph → render →
-// idempotent write. The model is never involved; this is pure file work.
+// idempotent write. The model is never involved; this is pure file work. Throws,
+// before any write, when opts.out holds files that no build put there.
 export function runBuild(opts: BuildOptions, builtAt: string): BuildResult {
+	assertBuildable(opts.out);
 	const cache = opts.noCache ? undefined : loadCache(opts.out);
 	const scan = scanRepo(opts.repo, {
 		include: opts.include,

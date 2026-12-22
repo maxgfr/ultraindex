@@ -1,8 +1,8 @@
 import { dirname, join } from "node:path";
-import type { CheckResult, FileRecord, Manifest, Verdict, VerifyResult } from "./types.js";
-import { loadVerify, buildClaimPairs, citationlessClaims, unreadableClaimCitations, reduceVerdicts, revalidateVerdicts, verdictRowProblem, VERIFY_MAX } from "./verify.js";
-import { scanRepo, readText, sha1, byStr } from "./engine.js";
-import { coverageNotes } from "./coverage.js";
+import { VERSION, type CheckResult, type FileRecord, type Manifest, type Verdict, type VerifyResult } from "./types.js";
+import { bindClaimIds, loadVerify, buildClaimPairs, citationlessClaims, unreadableClaimCitations, reduceVerdicts, revalidateVerdicts, verdictRowProblem, VERIFY_MAX } from "./verify.js";
+import { DEFAULT_MAX_FILES, scanRepo, readText, sha1, byStr } from "./engine.js";
+import { cappedNote, coverageNotes, isPartialNote, oversizedNote } from "./coverage.js";
 import { indexedRepo, loadGraph, loadManifest, indexPaths } from "./store.js";
 import { readIfExists } from "./output.js";
 import { parseRegions } from "./merge.js";
@@ -15,13 +15,21 @@ import { loadVectors, staleVectorSlugs } from "./vectors.js";
 // definition: a second walk here drifted from it (filter against cap order, glob
 // forms) and called an untouched repo stale. The recorded hashes stand in for the
 // extraction cache, so only changed files are re-extracted; every file is re-read.
-function hashRepo(repo: string, outAbs: string, manifest: Manifest): Record<string, string> {
+// `partial` is what that scan leaves out now, in the words a build would record.
+function hashRepo(repo: string, outAbs: string, manifest: Manifest): { hashes: Record<string, string>; partial: string[] } {
   const cache = new Map(
     Object.entries(manifest.fileHashes).map(([rel, hash]) => [rel, { hash, record: { rel, hash } as FileRecord }] as const),
   );
-  const { files } = scanRepo(repo, { ...manifest.scan, out: outAbs, cache, fullHash: true });
-  return Object.fromEntries(files.map((f) => [f.rel, f.hash]));
+  const { files, capped, oversized } = scanRepo(repo, { ...manifest.scan, out: outAbs, cache, fullHash: true });
+  const partial = [
+    capped ? cappedNote(manifest.scan?.maxFiles ?? DEFAULT_MAX_FILES) : undefined,
+    oversizedNote(oversized ?? [], manifest.scan?.maxBytes ?? DEFAULT_MAX_BYTES),
+  ].filter((n): n is string => n !== undefined);
+  return { hashes: Object.fromEntries(files.map((f) => [f.rel, f.hash])), partial };
 }
+
+// The size limit of a build without --max-bytes (build.ts).
+const DEFAULT_MAX_BYTES = 1024 * 1024;
 
 export interface CheckOptions {
   // Promote stale prose from a warning to a failure. Opt-in on purpose: see the
@@ -48,7 +56,7 @@ export function runCheck(outDir: string, repo: string, opts: CheckOptions = {}):
 
   // Staleness: compare current content hashes against the manifest, hashing the
   // same filtered file set the build used.
-  const current = hashRepo(repo, outDir, manifest);
+  const { hashes: current, partial } = hashRepo(repo, outDir, manifest);
   const recorded = manifest.fileHashes;
   const changed: string[] = [];
   const added: string[] = [];
@@ -130,8 +138,15 @@ export function runCheck(outDir: string, repo: string, opts: CheckOptions = {}):
   }
 
   // A fresh index can still have a hole in it (file cap, oversized source, no
-  // grammar). Say so here, or "FRESH" reads as "complete".
-  warnings.push(...coverageNotes(manifest));
+  // grammar). Say so here, or "FRESH" reads as "complete". What the scan leaves
+  // out is read from the repo as it is now: a file added past the cap or over the
+  // size limit changes no recorded hash.
+  warnings.push(...partial, ...coverageNotes(manifest).filter((n) => !isPartialNote(n)));
+  // An index that presents itself as complete and no longer is needs a rebuild,
+  // like any other whose content would change. Another version of the tool may
+  // have recorded less, which says nothing about the repo.
+  const newlyPartial = partial.length > 0 && manifest.version === VERSION && !coverageNotes(manifest).some(isPartialNote);
+  if (newlyPartial) warnings.push("the index was complete when it was built and no longer is — re-run `ultraindex build`");
 
   // Preserved-prose situations are warnings, not failures.
   for (const slug of manifest.orphaned) {
@@ -157,7 +172,7 @@ export function runCheck(outDir: string, repo: string, opts: CheckOptions = {}):
   // of features would be permanently red, and a gate people route around with
   // `|| true` poisons the gates next to it. `--prose` is for teams that do want
   // it enforced, mirroring how `--semantic` promotes `check --answer`.
-  const stale = changed.length + added.length + removed.length > 0;
+  const stale = changed.length + added.length + removed.length > 0 || newlyPartial;
   const proseBlocks = opts.prose === true && proseStale.length > 0;
   return {
     ok: errors.length === 0 && !stale && !proseBlocks,
@@ -285,10 +300,33 @@ export function checkAnswer(outDir: string, answerPath: string, opts: { semantic
         if (badRows.length > 12) errors.push(`--semantic: …and ${badRows.length - 12} more unreadable verdict row(s)`);
       }
 
+      // The pairs this answer holds today; see the coverage guard below.
+      const currentPairs = repoRoot ? bindClaimIds(buildClaimPairs(text, repoRoot, { complete: opts.complete })) : [];
+      const pairKey = (p: { claim: string; citation: string; digest: string }) => `${p.claim}\u0000${p.citation}\u0000${p.digest}`;
+
+      // A row judges the claim its text names. Its claimId is only a label and
+      // may be edited, so it is read from the answer: a verdict must not lend its
+      // support to another claim. Rows left over once every pair has one repeat a
+      // pair, and two verdicts on one pair settle nothing.
+      const idsOf = new Map<string, string[]>();
+      for (const p of currentPairs) idsOf.set(pairKey(p), [...(idsOf.get(pairKey(p)) ?? []), p.claimId]);
+      const judged = rows.map((row) => {
+        const ids = idsOf.get(pairKey(row));
+        if (!ids) return row;
+        const at = Math.max(0, ids.indexOf(row.claimId));
+        const [claimId] = ids.splice(at, 1);
+        if (claimId === undefined) {
+          result.ok = false;
+          errors.push(`--semantic: VERIFY.json holds more than one verdict for [${row.citation}] (${row.claimId}) — keep one and re-run \`verify --apply <verdicts.json>\``);
+          return row;
+        }
+        return { ...row, claimId };
+      });
+
       // NEVER trust the persisted summary: recompute ok/failures/pairs from the
       // raw verdicts[] on every check, so a hand-edited or stale summary cannot
       // flip the gate. The recomputed verdict is the one reported and enforced.
-      const recomputed = reduceVerdicts(rows);
+      const recomputed = reduceVerdicts(judged);
       if (sem.ok !== recomputed.ok || sem.pairs !== recomputed.pairs || (sem.failures?.length ?? 0) !== recomputed.failures.length) {
         warnings.push("--semantic: VERIFY.json summary disagrees with its verdicts[] — verdict recomputed from the raw verdicts");
       }
@@ -322,9 +360,7 @@ export function checkAnswer(outDir: string, answerPath: string, opts: { semantic
       // so both sides of the match read the same content. Only a COMPLETED row is
       // coverage: a pair whose persisted verdict is null or unreadable is NOT
       // adjudicated, so it must not satisfy the guard.
-      const currentPairs = repoRoot ? buildClaimPairs(text, repoRoot, { complete: opts.complete }) : [];
       const expected = currentPairs.length;
-      const pairKey = (p: { claim: string; citation: string; digest: string }) => `${p.claim}\u0000${p.citation}\u0000${p.digest}`;
       const adjudicated = new Set(rows.map(pairKey));
       const covered = currentPairs.filter((p) => adjudicated.has(pairKey(p))).length;
       result.coverage = { mode: opts.complete ? "complete" : "sampled", expected, covered };

@@ -86,13 +86,29 @@ export function parseRegions(text: string): { regions: Region[]; ok: boolean } {
   return { regions, ok: true };
 }
 
+// The human bodies of an entry by key. A key used twice (hand-edit / bad paste)
+// keeps BOTH bodies — the extra one under a content-stable key — rather than
+// silently dropping prose. `duplicate` names the last key that needed it.
+function collectHuman(regions: Region[]): { bodies: Map<string, string>; duplicate?: string } {
+  const bodies = new Map<string, string>();
+  let duplicate: string | undefined;
+  for (const r of regions) {
+    if (r.type !== "human") continue;
+    let key = r.key;
+    if (bodies.has(key) && bodies.get(key) !== r.body) {
+      duplicate = r.key;
+      key = `${r.key}-dup-${shortHash(r.body)}`;
+      while (bodies.has(key) && bodies.get(key) !== r.body) key += "x";
+    }
+    bodies.set(key, r.body);
+  }
+  return { bodies, duplicate };
+}
+
 // Collect human-owned bodies by key from a stored entry (for rename migration).
 export function humanBodies(text: string): Map<string, string> {
-  const out = new Map<string, string>();
   const { regions, ok } = parseRegions(text);
-  if (!ok) return out;
-  for (const r of regions) if (r.type === "human") out.set(r.key, r.body);
-  return out;
+  return ok ? collectHuman(regions).bodies : new Map();
 }
 
 export interface MergeResult {
@@ -133,17 +149,9 @@ export function mergeEntry(
         conflict: "unparseable region fences — kept existing entry, refused to rewrite",
       };
     }
-    for (const r of parsed.regions) {
-      if (r.type !== "human") continue;
-      if (existingHuman.has(r.key) && existingHuman.get(r.key) !== r.body) {
-        // Duplicate human key (hand-edit / bad paste). Preserve BOTH — the extra
-        // under a content-stable key — rather than silently dropping prose.
-        existingHuman.set(`${r.key}-dup-${shortHash(r.body)}`, r.body);
-        dupConflict = `duplicate human region key "${r.key}" — preserved both bodies`;
-      } else {
-        existingHuman.set(r.key, r.body);
-      }
-    }
+    const { bodies, duplicate } = collectHuman(parsed.regions);
+    existingHuman = bodies;
+    if (duplicate) dupConflict = `duplicate human region key "${duplicate}" — preserved both bodies`;
   }
 
   const migratedKeysUsed: string[] = [];

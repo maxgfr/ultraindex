@@ -11,7 +11,7 @@ import { runMap } from "../mapcmd.js";
 import { runNeighbors } from "../neighbors.js";
 import { resolveEmbedTier } from "../semantic.js";
 import { runStatus } from "../status.js";
-import { loadManifest } from "../store.js";
+import { defaultIndexDir, loadManifest } from "../store.js";
 import { coverageNotes } from "../coverage.js";
 import { runSymbols } from "../symbols.js";
 import { buildClaimPairs, VERIFY_MAX } from "../verify.js";
@@ -90,7 +90,7 @@ function requiredStr(args: Record<string, unknown>, key: string, hint: string): 
 }
 
 // The MCP counterpart of cli.ts's resolveOut. Same precedence — explicit `out`,
-// then <repo>/.ultraindex, then <repo>/docs/ultraindex — but it THROWS where
+// then <repo>/.ultraindex, then <repo>/docs/ultraindex when it holds an index — but it THROWS where
 // the CLI exits, so one bad argument cannot end a long-lived session.
 function resolveOut(args: Record<string, unknown>, repo: string): string {
   const explicit = str(args.out);
@@ -98,11 +98,7 @@ function resolveOut(args: Record<string, unknown>, repo: string): string {
     if (!isAbsolute(explicit)) throw new ToolError("`out` must be an absolute path.");
     return resolve(explicit);
   }
-  const dotted = join(repo, ".ultraindex");
-  if (existsSync(dotted)) return dotted;
-  const docs = join(repo, "docs", "ultraindex");
-  if (existsSync(docs)) return docs;
-  return dotted;
+  return defaultIndexDir(repo);
 }
 
 // Every read tool lands here first. "No index" is the single most likely reason

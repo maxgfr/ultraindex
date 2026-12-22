@@ -29515,12 +29515,24 @@ function parseRegions(text) {
   flushOrphan();
   return { regions, ok: true };
 }
+function collectHuman(regions) {
+  const bodies = /* @__PURE__ */ new Map();
+  let duplicate;
+  for (const r of regions) {
+    if (r.type !== "human") continue;
+    let key = r.key;
+    if (bodies.has(key) && bodies.get(key) !== r.body) {
+      duplicate = r.key;
+      key = `${r.key}-dup-${shortHash(r.body)}`;
+      while (bodies.has(key) && bodies.get(key) !== r.body) key += "x";
+    }
+    bodies.set(key, r.body);
+  }
+  return { bodies, duplicate };
+}
 function humanBodies(text) {
-  const out2 = /* @__PURE__ */ new Map();
   const { regions, ok } = parseRegions(text);
-  if (!ok) return out2;
-  for (const r of regions) if (r.type === "human") out2.set(r.key, r.body);
-  return out2;
+  return ok ? collectHuman(regions).bodies : /* @__PURE__ */ new Map();
 }
 function mergeEntry(spec, existing, migrated) {
   const specKeys = new Set(spec.filter((r) => r.type === "human").map((r) => r.key));
@@ -29537,15 +29549,9 @@ function mergeEntry(spec, existing, migrated) {
         conflict: "unparseable region fences \u2014 kept existing entry, refused to rewrite"
       };
     }
-    for (const r of parsed2.regions) {
-      if (r.type !== "human") continue;
-      if (existingHuman.has(r.key) && existingHuman.get(r.key) !== r.body) {
-        existingHuman.set(`${r.key}-dup-${shortHash(r.body)}`, r.body);
-        dupConflict = `duplicate human region key "${r.key}" \u2014 preserved both bodies`;
-      } else {
-        existingHuman.set(r.key, r.body);
-      }
-    }
+    const { bodies, duplicate } = collectHuman(parsed2.regions);
+    existingHuman = bodies;
+    if (duplicate) dupConflict = `duplicate human region key "${duplicate}" \u2014 preserved both bodies`;
   }
   const migratedKeysUsed = [];
   const out2 = spec.map((r) => {
@@ -30112,7 +30118,7 @@ function syncEntries(outDir, entries, prevModules, hashes) {
 }
 
 // src/store.ts
-import { existsSync as existsSync15, statSync as statSync14 } from "fs";
+import { existsSync as existsSync15, readdirSync as readdirSync5, statSync as statSync14 } from "fs";
 import { isAbsolute as isAbsolute11, join as join33, resolve as resolve13 } from "path";
 function indexPaths(outDir) {
   return {
@@ -30131,6 +30137,37 @@ function indexPaths(outDir) {
 }
 function indexExists(outDir) {
   return readIfExists(indexPaths(outDir).graph) !== void 0;
+}
+var INDEX_TITLE = /^# .* — ultraindex map\r?\n/;
+function holdsIndex(outDir) {
+  const { graph, manifest, index } = indexPaths(outDir);
+  const versioned = [graph, manifest].some((p) => {
+    try {
+      const doc = JSON.parse(readIfExists(p) ?? "null");
+      return typeof doc?.schemaVersion === "number";
+    } catch {
+      return false;
+    }
+  });
+  return versioned || INDEX_TITLE.test(readIfExists(index) ?? "");
+}
+function defaultIndexDir(base) {
+  const dotted = join33(base, ".ultraindex");
+  const docs = join33(base, "docs", "ultraindex");
+  return !holdsIndex(dotted) && holdsIndex(docs) ? docs : dotted;
+}
+function foreignArtifacts(outDir) {
+  if (holdsIndex(outDir)) return [];
+  const { encyclopedia: _merged, gitignore: _spliced, ...replaced } = indexPaths(outDir);
+  return Object.values(replaced).filter((p) => existsSync15(p)).sort();
+}
+function assertBuildable(outDir) {
+  const foreign = foreignArtifacts(outDir);
+  if (foreign.length) {
+    throw new Error(
+      `${foreign.join(", ")} was not written by ultraindex and would be replaced \u2014 move it, or choose another directory with --out. Nothing was written`
+    );
+  }
 }
 function loadGraph(outDir) {
   const raw = readIfExists(indexPaths(outDir).graph);
@@ -30158,9 +30195,13 @@ function indexedRepo(outDir, manifest = loadManifest(outDir)) {
   if (out2 && !isAbsolute11(out2)) {
     const root = resolve13(outDir, ...out2.split(/[\\/]/).map(() => ".."));
     const files = Object.keys(fileHashes);
-    if (resolve13(root, out2) === resolve13(outDir) && (!files.length || files.some((rel2) => existsSync15(join33(root, rel2))))) return root;
+    if (resolve13(root, out2) === resolve13(outDir) && (!files.length || files.some((rel2) => existsSync15(join33(root, rel2))) || hasOtherContent(root, out2))) return root;
   }
   return existsSync15(repo) ? repo : void 0;
+}
+function hasOtherContent(root, out2) {
+  const top = out2.split(/[\\/]/)[0];
+  return readdirSync5(root).some((name2) => name2 !== top && (name2 === ".git" || !name2.startsWith(".")));
 }
 function hiddenFromCache(outDir, repo, changed) {
   const files = readCache(outDir)?.files;
@@ -30556,15 +30597,19 @@ function reducedSymbolsNote(files) {
   if (!missing.length) return void 0;
   return `${REDUCED} \u2014 no tree-sitter grammar loaded for ${missing.join(", ")}; those symbols and calls come from the regex extractor. Run \`ultraindex grammars pull\` online, then \`ultraindex build\``;
 }
+function isPartialNote(note) {
+  return note.includes(PARTIAL);
+}
 function coverageNotes(manifest) {
-  return (manifest?.notes ?? []).filter((n) => n.includes(PARTIAL) || n.startsWith(REDUCED));
+  return (manifest?.notes ?? []).filter((n) => isPartialNote(n) || n.startsWith(REDUCED));
 }
 function isCapped(manifest) {
-  return (manifest?.notes ?? []).some((n) => n.includes(PARTIAL) && n.includes("--max-files"));
+  return (manifest?.notes ?? []).some((n) => isPartialNote(n) && n.includes("--max-files"));
 }
 
 // src/build.ts
 function runBuild(opts, builtAt) {
+  assertBuildable(opts.out);
   const cache = opts.noCache ? void 0 : loadCache(opts.out);
   const scan2 = scanRepo(opts.repo, {
     include: opts.include,
@@ -31716,15 +31761,16 @@ function runStatus(outDir) {
 import { dirname as dirname12, join as join40 } from "path";
 
 // src/verify.ts
-import { existsSync as existsSync17, readFileSync as readFileSync24, readdirSync as readdirSync5, unlinkSync, writeFileSync as writeFileSync8 } from "fs";
-import { dirname as dirname11, join as join39, resolve as resolve14 } from "path";
+import { existsSync as existsSync17, lstatSync as lstatSync5, readFileSync as readFileSync24, readdirSync as readdirSync6, statSync as statSync16, unlinkSync, writeFileSync as writeFileSync8 } from "fs";
+import { basename as basename10, dirname as dirname11, join as join39, resolve as resolve14 } from "path";
 
 // src/cite.ts
 var EXT_TOKEN = /\[((?:[^[\]\n]|\[(?:[^[\]\n]|\[[^\]\n]*\])*\])*?\.[A-Za-z0-9]{1,8}(?::\d+(?:-\d+)?)?)\]/g;
 var SIMPLE_TOKEN = /\[([^[\]\n]+)\]/g;
 var LINE_SUFFIX = /:(\d+)(?:-(\d+))?$/;
+var LINE_OF_FILE = /^(?!(?:localhost|RFC|ISO|PEP|ISBN):)[^\s:]*[A-Za-z][^\s:]*:\d+(?:-\d+)?$/;
 function looksLikePath(s) {
-  return /\//.test(s) || /\.[A-Za-z0-9]{1,8}(:\d|$)/.test(s);
+  return /\//.test(s) || /\.[A-Za-z0-9]{1,8}(:\d|$)/.test(s) || LINE_OF_FILE.test(s);
 }
 function stripNonProse(text) {
   return text.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " ")).replace(/```[\s\S]*?```/g, (m) => m.replace(/[^\n]/g, " ")).replace(/~~~[\s\S]*?~~~/g, (m) => m.replace(/[^\n]/g, " ")).replace(/`[^`\n]*`/g, (m) => " ".repeat(m.length)).replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, (m, t) => looksLikePath(t.trim()) ? m : " ".repeat(m.length));
@@ -31761,7 +31807,9 @@ function checkCitations(text, fileLines) {
   for (const c2 of parseCitations(text)) {
     const lines = fileLines.get(c2.path);
     if (lines === void 0) {
-      if (c2.path.includes("/") || c2.start !== void 0 && /\.[A-Za-z][A-Za-z0-9]*$/.test(c2.path)) unresolved.push({ citation: c2, reason: "no such file in the index" });
+      const named = c2.start !== void 0 && (/\.[A-Za-z][A-Za-z0-9]*$/.test(c2.path) || LINE_OF_FILE.test(c2.raw));
+      if (c2.path.includes("/") || named) unresolved.push({ citation: c2, reason: "no such file in the index" });
+      else if (c2.start === void 0 && /\.[A-Za-z][A-Za-z0-9]*:\d[\d\s,;:\u2013-]*$/.test(c2.path)) unresolved.push({ citation: c2, reason: "not a line or a line range \u2014 use [path:line] or [path:start-end]" });
       continue;
     }
     if (c2.start !== void 0 && (c2.start < 1 || c2.start > lines)) {
@@ -31937,12 +31985,49 @@ function buildClaimPairs(answerText, repo, opts = {}) {
   }
   return pairs;
 }
+function bindClaimIds(pairs) {
+  const content = /* @__PURE__ */ new Map();
+  for (const p of pairs) content.set(p.claimId, `${content.get(p.claimId) ?? p.claim}\0${p.citation}\0${p.digest}`);
+  return pairs.map((p) => ({ ...p, claimId: `${p.claimId}-${shortHash(content.get(p.claimId))}` }));
+}
 function unreadableClaimCitations(answerText, repo) {
   return [...new Set(claimPairs(answerText).flatMap(({ parse }) => parseCitations(parse).filter((c2) => !readExcerpt(repo, c2)).map((c2) => c2.raw)))];
 }
+var WORKLIST_TITLE = "# Verification worklist";
+function isGenerated(path) {
+  let text;
+  try {
+    text = readFileSync24(path, "utf8");
+  } catch {
+    return false;
+  }
+  if (path.endsWith(".md")) return text.startsWith(WORKLIST_TITLE);
+  try {
+    const doc = JSON.parse(text);
+    if (basename10(path) === "VERIFY.json") return typeof doc?.ok === "boolean" && typeof doc.pairs === "number";
+    return typeof doc?.answer === "string" && Array.isArray(doc.pairs);
+  } catch {
+    return false;
+  }
+}
+function assertWritable(dir, names, answerPath) {
+  const answer = answerPath === void 0 ? void 0 : statSync16(answerPath, { throwIfNoEntry: false });
+  for (const name2 of names) {
+    const path = join39(dir, name2);
+    const link = lstatSync5(path, { throwIfNoEntry: false });
+    if (!link) continue;
+    const st = statSync16(path, { throwIfNoEntry: false });
+    if (st && answer && st.dev === answer.dev && st.ino === answer.ino) {
+      throw new Error(`the answer is ${path}, which verify writes itself \u2014 rename the answer. Nothing was written`);
+    }
+    if (!link.isFile() || !isGenerated(path)) {
+      throw new Error(`${path} was not written by verify and would be replaced \u2014 move it, or keep the answer in another directory. Nothing was written`);
+    }
+  }
+}
 function removeStaleBatches(dir, answerPath, current) {
   const keep = new Set(current);
-  for (const entry2 of readdirSync5(dir, { withFileTypes: true })) {
+  for (const entry2 of readdirSync6(dir, { withFileTypes: true })) {
     if (!entry2.isFile() || !/^VERIFY\.batch-\d{3,}\.todo\.json$/.test(entry2.name) || keep.has(entry2.name)) continue;
     const path = join39(dir, entry2.name);
     let batch;
@@ -31965,22 +32050,23 @@ function runVerify(answerPath, repo, opts = {}) {
     const unreadable = unreadableClaimCitations(answer, repo);
     if (unreadable.length) throw new Error(`--complete: empty or unreadable claim excerpt(s): ${unreadable.join(", ")} \u2014 cite nonempty supporting source before verification`);
   }
-  const pairs = buildClaimPairs(answer, repo, { complete: opts.complete });
+  const pairs = bindClaimIds(buildClaimPairs(answer, repo, { complete: opts.complete }));
   const max = opts.complete ? pairs.length : Math.max(1, Math.floor(opts.maxVerify ?? VERIFY_MAX));
   const kept = pairs.length > max ? pairs.slice(0, max) : pairs;
   const coverage = { mode: opts.complete ? "complete" : "sampled", total: pairs.length, selected: kept.length };
   const worklist = { answer: answerPath, pairs: kept, coverage };
   const dir = dirname11(answerPath);
   const todo = { answer: answerPath, coverage, pairs: kept.map((p) => ({ ...p, verdict: null, note: "" })) };
+  const batches = [];
   if (opts.complete) {
     const size = opts.batchSize ?? VERIFY_MAX;
-    worklist.batches = [];
     for (let i2 = 0; i2 < todo.pairs.length; i2 += size) {
-      const file = `VERIFY.batch-${String(worklist.batches.length + 1).padStart(3, "0")}.todo.json`;
-      writeFileSync8(join39(dir, file), JSON.stringify({ answer: answerPath, coverage, pairs: todo.pairs.slice(i2, i2 + size) }, null, 2));
-      worklist.batches.push(file);
+      batches.push({ file: `VERIFY.batch-${String(batches.length + 1).padStart(3, "0")}.todo.json`, pairs: todo.pairs.slice(i2, i2 + size) });
     }
+    worklist.batches = batches.map((b) => b.file);
   }
+  assertWritable(dir, ["VERIFY.todo.json", "VERIFY.md", ...batches.map((b) => b.file)], answerPath);
+  for (const b of batches) writeFileSync8(join39(dir, b.file), JSON.stringify({ answer: answerPath, coverage, pairs: b.pairs }, null, 2));
   removeStaleBatches(dir, answerPath, worklist.batches ?? []);
   writeFileSync8(join39(dir, "VERIFY.todo.json"), JSON.stringify(todo, null, 2));
   writeFileSync8(join39(dir, "VERIFY.md"), renderWorklistMd(worklist, pairs.length, kept.length));
@@ -31988,7 +32074,7 @@ function runVerify(answerPath, repo, opts = {}) {
 }
 function renderWorklistMd(wl, total, kept) {
   const out2 = [];
-  out2.push(`# Verification worklist`);
+  out2.push(WORKLIST_TITLE);
   out2.push("");
   out2.push(
     `For each pair, open the cited excerpt and judge whether it **supports** the claim. In \`VERIFY.todo.json\`, set each \`verdict\` to one of supported \xB7 partial \xB7 refuted \xB7 unsupported, add a short \`note\`, save it (e.g. as \`verdicts.json\`), then run \`ultraindex verify --apply verdicts.json --answer <file>\`.`
@@ -32009,7 +32095,7 @@ Complete worklist: ${total} pair(s). Current batches: ${wl.batches.join(", ") ||
   }
   return out2.join("\n");
 }
-function loadTodoPairs(dir) {
+function loadTodo(dir) {
   const p = join39(dir, "VERIFY.todo.json");
   if (!existsSync17(p)) return void 0;
   let todo;
@@ -32030,9 +32116,13 @@ function loadTodoPairs(dir) {
       digest: typeof p2.digest === "string" ? p2.digest : ""
     });
   }
-  return map;
+  return {
+    answer: typeof todo?.answer === "string" ? todo.answer : void 0,
+    total: typeof todo?.coverage?.total === "number" ? todo.coverage.total : void 0,
+    pairs: map
+  };
 }
-function applyVerdicts(dir, verdictsPath) {
+function applyVerdicts(dir, verdictsPath, opts = {}) {
   const list = [];
   try {
     for (const file of typeof verdictsPath === "string" ? [verdictsPath] : verdictsPath) {
@@ -32044,7 +32134,14 @@ function applyVerdicts(dir, verdictsPath) {
   } catch (e) {
     throw new Error(`verdicts file is not valid JSON (${e.message})`);
   }
-  const todoPairs = loadTodoPairs(dir);
+  const todo = loadTodo(dir);
+  if (todo?.answer && opts.answerPath && basename10(todo.answer) !== basename10(opts.answerPath)) {
+    throw new Error(`VERIFY.todo.json is the worklist of ${todo.answer} \u2014 run \`verify --answer ${opts.answerPath}\` and adjudicate that worklist`);
+  }
+  const mark = (claimId, citation) => JSON.stringify([/-([0-9a-f]+)$/.exec(claimId)?.[1], citation]);
+  const byMark = new Map([...todo?.pairs.values() ?? []].filter((p) => p.claimId.includes("-")).map((p) => [mark(p.claimId, p.citation), p]));
+  const content = (p) => JSON.stringify([p.claim, p.citation, p.digest]);
+  const byContent = new Map([...todo?.pairs.values() ?? []].map((p) => [content(p), p]));
   const backfill = (row2, field, src) => {
     if (typeof row2[field] === "string" && row2[field] !== "") return row2[field];
     return src ? src[field] : "";
@@ -32061,15 +32158,24 @@ function applyVerdicts(dir, verdictsPath) {
       errors.push(`${v.claimId} (${v.citation}): invalid verdict ${JSON.stringify(v.verdict)} \u2014 use exactly one of ${VALID_VERDICTS.join(", ")}`);
       return;
     }
-    const key = JSON.stringify([v.claimId, v.citation]);
+    let src = todo?.pairs.get(`${v.claimId}\0${v.citation}`) ?? byMark.get(mark(v.claimId, v.citation));
+    const differs = ["claim", "digest"].some((f) => typeof v[f] === "string" && v[f] !== "" && src !== void 0 && v[f] !== src[f]);
+    if (!src || differs) src = byContent.get(content(v));
+    if (todo && !src) {
+      errors.push(
+        `${v.claimId} (${v.citation}): ${differs ? "its claim or excerpt is not the one in" : "not in"} the current VERIFY.todo.json \u2014 the claim or its source changed since this verdict; adjudicate the current worklist`
+      );
+      return;
+    }
+    const claimId = src?.claimId ?? v.claimId;
+    const key = JSON.stringify([claimId, v.citation]);
     if (seen.has(key)) {
-      errors.push(`duplicate pair ${v.claimId} (${v.citation})`);
+      errors.push(`duplicate pair ${claimId} (${v.citation})`);
       return;
     }
     seen.add(key);
-    const src = todoPairs?.get(`${v.claimId}\0${v.citation}`);
     verdicts.push({
-      claimId: v.claimId,
+      claimId,
       claim: backfill(v, "claim", src),
       citation: v.citation,
       path: backfill(v, "path", src),
@@ -32083,6 +32189,20 @@ function applyVerdicts(dir, verdictsPath) {
   - ${errors.join("\n  - ")}`);
   }
   const result = reduceVerdicts(verdicts);
+  const open = [...todo?.pairs.values() ?? []].filter((p) => !seen.has(JSON.stringify([p.claimId, p.citation])));
+  const blind = verdicts.filter((v) => !v.claim || !v.digest);
+  const problems = [
+    open.length ? `${open.length} of ${todo.pairs.size} worklist pair(s) have no verdict: ${open.slice(0, 5).map((p) => `${p.claimId} (${p.citation})`).join(", ")}${open.length > 5 ? ", \u2026" : ""}` : void 0,
+    !verdicts.length && !todo ? "no verdict, and no VERIFY.todo.json to say what had to be judged" : void 0,
+    blind.length ? `${blind.length} verdict(s) carry no claim or excerpt and there is no worklist to read them from \u2014 run \`verify --answer\` again` : void 0
+  ].filter((p) => p !== void 0);
+  if (problems.length) {
+    result.ok = false;
+    result.problems = problems;
+    result.unadjudicated = [.../* @__PURE__ */ new Set([...result.unadjudicated, ...open.map((p) => p.claimId)])];
+  }
+  if (todo?.total !== void 0 && todo.total > todo.pairs.size) result.sampled = { selected: todo.pairs.size, total: todo.total };
+  assertWritable(dir, ["VERIFY.json"], opts.answerPath);
   writeFileSync8(join39(dir, "VERIFY.json"), JSON.stringify({ ...result, verdicts }, null, 2));
   return result;
 }
@@ -32134,13 +32254,15 @@ function reduceVerdicts(verdicts) {
   for (const v of verdicts) if (v.verdict && counts[v.verdict] !== void 0) counts[v.verdict]++;
   const byClaim = /* @__PURE__ */ new Map();
   for (const v of verdicts) {
-    const g = byClaim.get(v.claimId) ?? [];
+    const key = JSON.stringify([v.claimId, v.claim]);
+    const g = byClaim.get(key) ?? [];
     g.push(v);
-    byClaim.set(v.claimId, g);
+    byClaim.set(key, g);
   }
   const failures = [];
   const unadjudicated = [];
-  for (const [claimId, group] of byClaim) {
+  for (const group of byClaim.values()) {
+    const { claimId } = group[0];
     const adjudicated = group.filter((g) => !!g.verdict);
     if (adjudicated.length < group.length) unadjudicated.push(claimId);
     const refuted = adjudicated.find((g) => g.verdict === "refuted");
@@ -32179,7 +32301,10 @@ function formatVerifyReport(r) {
   lines.push(`  supported: ${r.supported} \xB7 partial: ${r.partial} \xB7 refuted: ${r.refuted} \xB7 unsupported: ${r.unsupported}`);
   for (const f of r.failures.slice(0, 12)) lines.push(`  \u2717 ${f.claimId} (${f.citation}): ${f.verdict}${f.note ? " \u2014 " + f.note : ""}`);
   if (r.unadjudicated.length) lines.push(`  \u26A0 ${r.unadjudicated.length} claim(s) not fully adjudicated: ${r.unadjudicated.join(", ")}`);
-  lines.push(r.ok ? `  \u2713 every claim is backed by its cited excerpt` : `  \u2717 some claims are refuted or unsupported`);
+  for (const p of r.problems ?? []) lines.push(`  \u2717 ${p}`);
+  if (r.sampled) lines.push(`  \u26A0 a sample: ${r.sampled.selected} of the answer's ${r.sampled.total} pair(s) are in the worklist \u2014 use --complete for all of them`);
+  if (!r.ok) lines.push(r.failures.length ? `  \u2717 some claims are refuted or unsupported` : `  \u2717 not every claim is adjudicated`);
+  else lines.push(r.pairs ? `  \u2713 every claim ${r.sampled ? "of the sample" : "of the worklist"} is backed by its cited excerpt` : `  \xB7 the worklist holds no claim with a readable excerpt \u2014 nothing was verified`);
   return lines.join("\n");
 }
 
@@ -32188,9 +32313,14 @@ function hashRepo(repo, outAbs, manifest) {
   const cache = new Map(
     Object.entries(manifest.fileHashes).map(([rel2, hash]) => [rel2, { hash, record: { rel: rel2, hash } }])
   );
-  const { files } = scanRepo(repo, { ...manifest.scan, out: outAbs, cache, fullHash: true });
-  return Object.fromEntries(files.map((f) => [f.rel, f.hash]));
+  const { files, capped, oversized } = scanRepo(repo, { ...manifest.scan, out: outAbs, cache, fullHash: true });
+  const partial = [
+    capped ? cappedNote(manifest.scan?.maxFiles ?? DEFAULT_MAX_FILES) : void 0,
+    oversizedNote(oversized ?? [], manifest.scan?.maxBytes ?? DEFAULT_MAX_BYTES2)
+  ].filter((n) => n !== void 0);
+  return { hashes: Object.fromEntries(files.map((f) => [f.rel, f.hash])), partial };
 }
+var DEFAULT_MAX_BYTES2 = 1024 * 1024;
 function runCheck(outDir, repo, opts = {}) {
   const errors = [];
   const warnings = [];
@@ -32203,7 +32333,7 @@ function runCheck(outDir, repo, opts = {}) {
   if (!graph || !manifest) {
     return { ok: false, stale: false, changed: [], added: [], removed: [], errors, warnings, proseStale, proseUnknown };
   }
-  const current = hashRepo(repo, outDir, manifest);
+  const { hashes: current, partial } = hashRepo(repo, outDir, manifest);
   const recorded = manifest.fileHashes;
   const changed = [];
   const added = [];
@@ -32266,7 +32396,9 @@ function runCheck(outDir, repo, opts = {}) {
       }
     }
   }
-  warnings.push(...coverageNotes(manifest));
+  warnings.push(...partial, ...coverageNotes(manifest).filter((n) => !isPartialNote(n)));
+  const newlyPartial = partial.length > 0 && manifest.version === VERSION && !coverageNotes(manifest).some(isPartialNote);
+  if (newlyPartial) warnings.push("the index was complete when it was built and no longer is \u2014 re-run `ultraindex build`");
   for (const slug of manifest.orphaned) {
     warnings.push(`orphaned prose kept at encyclopedia/_orphaned/${slug}.md \u2014 fold what still holds into the module that replaced it, then delete the file`);
   }
@@ -32278,7 +32410,7 @@ function runCheck(outDir, repo, opts = {}) {
       `${proseUnknown.length} enriched entr${proseUnknown.length === 1 ? "y" : "ies"} cannot be verified for freshness (${proseUnknown.slice(0, 5).join(", ")}) \u2014 no recorded source state, or one stamped without evidence because manifest.json was missing. Revising the prose earns a real stamp.`
     );
   }
-  const stale = changed.length + added.length + removed.length > 0;
+  const stale = changed.length + added.length + removed.length > 0 || newlyPartial;
   const proseBlocks = opts.prose === true && proseStale.length > 0;
   return {
     ok: errors.length === 0 && !stale && !proseBlocks,
@@ -32361,7 +32493,23 @@ function checkAnswer(outDir, answerPath, opts = {}) {
         }
         if (badRows.length > 12) errors.push(`--semantic: \u2026and ${badRows.length - 12} more unreadable verdict row(s)`);
       }
-      const recomputed = reduceVerdicts(rows);
+      const currentPairs = repoRoot2 ? bindClaimIds(buildClaimPairs(text, repoRoot2, { complete: opts.complete })) : [];
+      const pairKey = (p) => `${p.claim}\0${p.citation}\0${p.digest}`;
+      const idsOf = /* @__PURE__ */ new Map();
+      for (const p of currentPairs) idsOf.set(pairKey(p), [...idsOf.get(pairKey(p)) ?? [], p.claimId]);
+      const judged = rows.map((row2) => {
+        const ids = idsOf.get(pairKey(row2));
+        if (!ids) return row2;
+        const at = Math.max(0, ids.indexOf(row2.claimId));
+        const [claimId] = ids.splice(at, 1);
+        if (claimId === void 0) {
+          result.ok = false;
+          errors.push(`--semantic: VERIFY.json holds more than one verdict for [${row2.citation}] (${row2.claimId}) \u2014 keep one and re-run \`verify --apply <verdicts.json>\``);
+          return row2;
+        }
+        return { ...row2, claimId };
+      });
+      const recomputed = reduceVerdicts(judged);
       if (sem.ok !== recomputed.ok || sem.pairs !== recomputed.pairs || (sem.failures?.length ?? 0) !== recomputed.failures.length) {
         warnings.push("--semantic: VERIFY.json summary disagrees with its verdicts[] \u2014 verdict recomputed from the raw verdicts");
       }
@@ -32381,9 +32529,7 @@ function checkAnswer(outDir, answerPath, opts = {}) {
         (opts.complete ? errors : warnings).push("--semantic: repo root unknown (no --repo and no manifest) \u2014 excerpt re-validation skipped");
         if (opts.complete) result.ok = false;
       }
-      const currentPairs = repoRoot2 ? buildClaimPairs(text, repoRoot2, { complete: opts.complete }) : [];
       const expected = currentPairs.length;
-      const pairKey = (p) => `${p.claim}\0${p.citation}\0${p.digest}`;
       const adjudicated = new Set(rows.map(pairKey));
       const covered = currentPairs.filter((p) => adjudicated.has(pairKey(p))).length;
       result.coverage = { mode: opts.complete ? "complete" : "sampled", expected, covered };
@@ -32900,7 +33046,7 @@ function orchestrateRun(ctx, opts = {}) {
 import { createInterface } from "readline";
 
 // src/mcp/handlers.ts
-import { existsSync as existsSync19, readFileSync as readFileSync26, realpathSync as realpathSync8, statSync as statSync16 } from "fs";
+import { existsSync as existsSync19, readFileSync as readFileSync26, realpathSync as realpathSync8, statSync as statSync17 } from "fs";
 import { isAbsolute as isAbsolute14, join as join44, resolve as resolve16, sep as sep9 } from "path";
 
 // src/index-lock.ts
@@ -32960,11 +33106,7 @@ function resolveOut(args2, repo) {
     if (!isAbsolute14(explicit)) throw new ToolError("`out` must be an absolute path.");
     return resolve16(explicit);
   }
-  const dotted = join44(repo, ".ultraindex");
-  if (existsSync19(dotted)) return dotted;
-  const docs = join44(repo, "docs", "ultraindex");
-  if (existsSync19(docs)) return docs;
-  return dotted;
+  return defaultIndexDir(repo);
 }
 function requireIndex(out2, repo) {
   if (!existsSync19(join44(out2, "manifest.json"))) {
@@ -33237,7 +33379,7 @@ function handleRead(args2, repo, out2) {
   if (!allowed.some((root) => real === root || real.startsWith(root + sep9))) {
     throw new ToolError(`path is outside the repo and its index: ${raw}. Use your own file tool for anything else.`);
   }
-  const st = statSync16(real);
+  const st = statSync17(real);
   if (!st.isFile()) throw new ToolError(`not a file: ${raw}`);
   if (st.size > MAX_READ_BYTES) throw new ToolError(`file is too large to read (${st.size} bytes): ${raw}`);
   const lines = readFileSync26(real, "utf8").split("\n");
@@ -33359,7 +33501,7 @@ var repoProp2 = {
 };
 var outProp = {
   type: "string",
-  description: "The index directory. Defaults to <repo>/.ultraindex, then <repo>/docs/ultraindex, whichever exists."
+  description: "The index directory. Defaults to <repo>/.ultraindex, then <repo>/docs/ultraindex, whichever holds an index."
 };
 var depthProp = { type: "number", description: "How many graph hops to follow (default: unbounded)." };
 var budgetProp = {
@@ -33739,8 +33881,8 @@ function str3(v) {
 var DECLARED = new Set([...TOOLS2, ...WRITE_TOOLS].map((t) => t.name));
 
 // src/mcp/resources.ts
-import { existsSync as existsSync20, readdirSync as readdirSync6, readFileSync as readFileSync27, realpathSync as realpathSync9, statSync as statSync17 } from "fs";
-import { basename as basename10, dirname as dirname14, join as join45, resolve as resolve17, sep as sep10 } from "path";
+import { existsSync as existsSync20, readdirSync as readdirSync7, readFileSync as readFileSync27, realpathSync as realpathSync9, statSync as statSync18 } from "fs";
+import { basename as basename11, dirname as dirname14, join as join45, resolve as resolve17, sep as sep10 } from "path";
 import { fileURLToPath as fileURLToPath3 } from "url";
 var SKILL_NAME = "ultraindex";
 var URI_SCHEME = "skill://";
@@ -33755,9 +33897,9 @@ function listResources(moduleDir) {
   const out2 = [describe(root, "SKILL.md", `${SKILL_NAME}: the skill`)];
   const refDir = join45(root, "references");
   if (!existsSync20(refDir)) return out2;
-  for (const file of readdirSync6(refDir).sort()) {
+  for (const file of readdirSync7(refDir).sort()) {
     if (!file.endsWith(".md")) continue;
-    out2.push(describe(root, join45("references", file), `${SKILL_NAME} reference: ${basename10(file, ".md")}`));
+    out2.push(describe(root, join45("references", file), `${SKILL_NAME} reference: ${basename11(file, ".md")}`));
   }
   return out2;
 }
@@ -33780,7 +33922,7 @@ function readResource(uri, moduleDir) {
   if (targetReal !== rootReal && !targetReal.startsWith(rootReal + sep10)) {
     throw new ResourceError(`resource path escapes the skill root: ${uri}`);
   }
-  if (!statSync17(targetReal).isFile()) throw new ResourceError(`not a file: ${uri}`);
+  if (!statSync18(targetReal).isFile()) throw new ResourceError(`not a file: ${uri}`);
   return { uri, mimeType: "text/markdown", text: readFileSync27(targetReal, "utf8") };
 }
 var ResourceError = class extends Error {
@@ -34285,7 +34427,7 @@ Commands:
 Options:
   --repo <dir>      Repo to index / check / read source from  (default: .); on
                     read commands also where the default --out is looked up
-  --out <dir>       Index output dir   (default: <repo>/.ultraindex, else docs/ultraindex if present)
+  --out <dir>       Index output dir   (default: <repo>/.ultraindex, else docs/ultraindex if it holds an index)
   --include <glob>  Only index paths matching (comma-separated globs)
   --exclude <glob>  Skip paths matching (comma-separated globs)
   --max-bytes <n>   Skip files larger than n bytes                (default: 1 MiB)
@@ -34519,12 +34661,7 @@ function splitList(s) {
   return parts2.length ? parts2 : void 0;
 }
 function resolveOut2(p, base) {
-  if (p.values.out) return resolve18(p.values.out);
-  const dotted = join46(base, ".ultraindex");
-  if (existsSync21(dotted)) return dotted;
-  const docs = join46(base, "docs", "ultraindex");
-  if (existsSync21(docs)) return docs;
-  return dotted;
+  return p.values.out ? resolve18(p.values.out) : defaultIndexDir(base);
 }
 function resolveRepoRoot(p, out2) {
   if (p.values.repo) return resolve18(p.values.repo);
@@ -34538,6 +34675,11 @@ async function cmdBuild(p) {
   if (maxBytes !== void 0 && (!Number.isFinite(maxBytes) || maxBytes <= 0)) fail("invalid --max-bytes");
   const maxFiles = p.values["max-files"] ? Number(p.values["max-files"]) : void 0;
   if (maxFiles !== void 0 && (!Number.isInteger(maxFiles) || maxFiles <= 0)) fail("invalid --max-files");
+  try {
+    assertBuildable(out2);
+  } catch (e) {
+    fail(e.message);
+  }
   await warmGrammars2();
   const { graph, manifest, capped } = runBuild(
     {
@@ -34944,10 +35086,11 @@ function cmdVerify(p) {
   if (!answer) fail("missing --answer <file> \u2014 usage: ultraindex verify --answer <file> [--repo <dir>]");
   const answerPath = resolve18(answer);
   const dir = dirname15(answerPath);
+  if (!existsSync21(answerPath)) fail(`answer file not found: ${answerPath}`);
   if (p.values.apply) {
     let res;
     try {
-      res = applyVerdicts(dir, p.values.apply.split(",").map((f) => resolve18(f.trim())));
+      res = applyVerdicts(dir, p.values.apply.split(",").map((f) => resolve18(f.trim())), { answerPath });
       if (p.bools.has("complete")) {
         const out3 = resolveOut2(p, resolve18(p.values.repo ?? "."));
         const gate = checkAnswer(out3, answerPath, { complete: true, repo: resolveRepoRoot(p, out3) });
@@ -34964,7 +35107,6 @@ function cmdVerify(p) {
     if (!res.ok) process.exit(1);
     return;
   }
-  if (!existsSync21(answerPath)) fail(`answer file not found: ${answerPath}`);
   const out2 = resolveOut2(p, resolve18(p.values.repo ?? "."));
   const repo = resolveRepoRoot(p, out2);
   const maxVerify = p.values["max-verify"] !== void 0 ? Number(p.values["max-verify"]) : void 0;

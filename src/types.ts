@@ -208,7 +208,7 @@ export interface CheckResult {
 export type VerdictKind = "supported" | "partial" | "refuted" | "unsupported";
 
 export interface ClaimEvidencePair {
-  claimId: string; // "C1", "C2", …
+  claimId: string; // "C1", "C2", … ; in a worklist, with a fingerprint: "C1-1f3a9c2e"
   claim: string; // the claim-unit text (capped)
   citation: string; // the cited token, e.g. "src/retry.ts:2" or "src/x.ts:10-20"
   path: string; // the cited file (repo-relative)
@@ -230,5 +230,9 @@ export interface VerifyResult {
   unsupported: number;
   failures: { claimId: string; citation: string; verdict: VerdictKind; note: string }[];
   unadjudicated: string[];
+  // Set by `verify --apply`: why it fails although no judged claim does, and how
+  // much of the answer a capped worklist held.
+  problems?: string[];
+  sampled?: { selected: number; total: number };
   verdicts?: Verdict[];
 }

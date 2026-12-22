@@ -18,10 +18,12 @@ passes `UI check --answer <file> --repo <dir>`.
    - `unsupported`: they do not settle it
    - `refuted`: they contradict it
 
-   In doubt, take the harsher one. Any other word is an error. Save the rows as an
-   array or as `{ "pairs": [...] }`.
+   In doubt, take the harsher one. Any other word is an error. Copy `claimId` as it
+   is: it changes with the claim and its excerpt, so old verdicts are refused. Save
+   the rows as an array or as `{ "pairs": [...] }`.
 3. `UI verify --answer <file> --repo <dir> --complete --apply <file>[,<file>…]`
-   fails when a claim has a `refuted` citation, or none that supports it.
+   fails when a claim has a `refuted` citation, or none that supports it, or when a
+   pair of the worklist has no verdict: give every file at once.
 4. `UI check --answer <file> --repo <dir> --semantic --complete` is the final gate. It
    reads the verdicts and the cited lines again, so it fails when the source, the
    answer or a verdict changed since. Then run steps 1 to 3 again.
