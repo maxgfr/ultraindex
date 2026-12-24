@@ -73,7 +73,9 @@ function extractClaimUnits(text: string): ClaimUnit[] {
     const line = stripInlineCode(lines[i]!);
     const lineD = stripInlineCodeText(lines[i]!);
     const t = line.trim();
-    if (t === "" || isHeadingOrRule(t) || isTableSep(line)) {
+    // A line that holds nothing but inline code is masked whole, yet ends no claim.
+    const blank = lines[i]!.trim() === "";
+    if (blank || isHeadingOrRule(t) || isTableSep(line)) {
       flush();
       i++;
       continue;
@@ -103,7 +105,7 @@ function extractClaimUnits(text: string): ClaimUnit[] {
         const lD = stripInlineCodeText(lines[i]!);
         const tt = l.trim();
         const ttD = lD.trim();
-        if (tt === "" || isHeadingOrRule(tt) || isTableSep(l) || isTableRow(l)) break;
+        if (lines[i]!.trim() === "" || isHeadingOrRule(tt) || isTableSep(l) || isTableRow(l)) break;
         if (isListItem(l)) {
           items.push(l.replace(/^\s*([-*+]|\d+[.)])\s+/, "").trim());
           itemsD.push(lD.replace(/^\s*([-*+]|\d+[.)])\s+/, "").trim());

@@ -500,6 +500,14 @@ describe("runVerify claim digest (display vs parse decoupling)", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 
+  it("keeps an identifier that a wrapped line holds alone", () => {
+    for (const bullet of ["", "- "]) {
+      const { repo, ans } = repoWith(`${bullet}The backoff is computed by\n\`retryAll\`\nand reset here [src/retry.ts:2].`);
+      expect(runVerify(ans, repo).pairs.map((p) => p.claim)).toEqual(["The backoff is computed by retryAll and reset here [src/retry.ts:2]."]);
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   it("still does NOT promote a backticked path inside brackets to a citation", () => {
     const { repo, ans } = repoWith("See [`src/util.ts`] then the real one [src/retry.ts:2].");
     const r = runVerify(ans, repo);
