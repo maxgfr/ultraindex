@@ -32611,7 +32611,7 @@ function isGenerated(path) {
   } catch {
     return false;
   }
-  if (path.endsWith(".md")) return text.startsWith(WORKLIST_TITLE);
+  if (path.endsWith(".md")) return text.split(/\r?\n/, 1)[0] === WORKLIST_TITLE;
   try {
     const doc = JSON.parse(text);
     if (basename11(path) === "VERIFY.json") return typeof doc?.ok === "boolean" && typeof doc.pairs === "number";

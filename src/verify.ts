@@ -216,7 +216,7 @@ function isGenerated(path: string): boolean {
   } catch {
     return false;
   }
-  if (path.endsWith(".md")) return text.startsWith(WORKLIST_TITLE);
+  if (path.endsWith(".md")) return text.split(/\r?\n/, 1)[0] === WORKLIST_TITLE;
   try {
     const doc = JSON.parse(text) as { answer?: unknown; pairs?: unknown; ok?: unknown } | null;
     if (basename(path) === "VERIFY.json") return typeof doc?.ok === "boolean" && typeof doc.pairs === "number";

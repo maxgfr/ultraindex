@@ -151,6 +151,13 @@ describe("verify only replaces its own files", () => {
     expect(snapshot()).toEqual(before);
   });
 
+  it("notes whose title only starts like the worklist's are not replaced", () => {
+    write("VERIFY.md", "# Verification worklist for the release\n\nmy own notes\n");
+    const before = snapshot();
+    expect(cli(["verify", "--answer", "A.md"]).code).toBe(1);
+    expect(snapshot()).toEqual(before);
+  });
+
   it.each(["VERIFY.md", "VERIFY.todo.json"])("an answer called %s is not replaced by its own worklist", (name) => {
     write(name, name.endsWith(".md") ? `# Verification worklist\n\n${CLAIM}` : CLAIM);
     const before = snapshot();
