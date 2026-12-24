@@ -96,7 +96,8 @@ export function lookupSymbols(
   const names = Object.keys(index.defs);
 
   let matches: string[];
-  if (index.defs[query]) {
+  // Own keys only: `constructor` and `toString` are on every object, indexed or not.
+  if (Object.hasOwn(index.defs, query)) {
     matches = [query];
   } else {
     // keywords() already folds + dedupes order-preserving; lowercase so terms
@@ -159,7 +160,7 @@ export function lookupSymbols(
 
   const sites = matches.length ? loadSites?.(matches) : new Map<string, CallSite[]>();
   const hits: SymbolHit[] = matches.map((name) => {
-    const refs = index.refs[name] ?? [];
+    const refs = Object.hasOwn(index.refs, name) ? index.refs[name]! : [];
     const callSites = sites?.get(name) ?? [];
     const calling = new Set(callSites.map((c) => c.file));
     return {

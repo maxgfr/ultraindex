@@ -32183,7 +32183,7 @@ function lookupSymbols(index, graph, query, loadSites) {
   const moduleOf = new Map(graph.files.map((f) => [f.rel, f.module]));
   const names = Object.keys(index.defs);
   let matches;
-  if (index.defs[query]) {
+  if (Object.hasOwn(index.defs, query)) {
     matches = [query];
   } else {
     let terms = keywords(query).map((t) => t.toLowerCase());
@@ -32230,7 +32230,7 @@ function lookupSymbols(index, graph, query, loadSites) {
   }
   const sites = matches.length ? loadSites?.(matches) : /* @__PURE__ */ new Map();
   const hits = matches.map((name2) => {
-    const refs = index.refs[name2] ?? [];
+    const refs = Object.hasOwn(index.refs, name2) ? index.refs[name2] : [];
     const callSites = sites?.get(name2) ?? [];
     const calling = new Set(callSites.map((c2) => c2.file));
     return {

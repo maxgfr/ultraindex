@@ -28,6 +28,12 @@ const rank = (defs: Record<string, string>, query: string): string[] =>
   lookupSymbols(symIndex(defs), EMPTY_GRAPH, query).hits.map((h) => h.name);
 
 describe("lookupSymbols scoring", () => {
+  it("looks up a name every JavaScript object has", () => {
+    expect(rank({ constructor: "src/a.ts", other: "src/b.ts" }, "constructor")).toEqual(["constructor"]);
+    expect(lookupSymbols(symIndex({ constructor: "src/a.ts" }), EMPTY_GRAPH, "constructor").hits[0]!.refs).toEqual([]);
+    expect(rank({ other: "src/b.ts" }, "toString")).toEqual([]);
+  });
+
   it("orders exact-tier > prefix-tier > substring-tier", () => {
     // No def is named exactly "parse", so the exact-name short-circuit is off
     // and the tiered scorer runs. "Parse" matches the whole term exactly
