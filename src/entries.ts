@@ -86,8 +86,21 @@ function successors(
   hashes: MemberHashes | undefined,
 ): Map<string, { slug: string; score: number }> {
   const pairs: { to: string; from: string; score: number; samePath: boolean }[] = [];
+  // Only modules with a file in common can match: the gone ones by path and by content.
+  const holders = new Map<string, Set<string>>();
+  const signs = (rel: string, h: string | undefined): string[] => (h && h !== EMPTY_HASH ? [`p${rel}`, `h${h}`] : [`p${rel}`]);
+  for (const from of goneOld) {
+    for (const rel of prevModules[from]!.members) {
+      for (const sign of signs(rel, hashes?.before[rel])) {
+        const s = holders.get(sign);
+        if (s) s.add(from);
+        else holders.set(sign, new Set([from]));
+      }
+    }
+  }
   for (const e of entries) {
-    for (const from of goneOld) {
+    const candidates = new Set(e.members.flatMap((rel) => signs(rel, hashes?.now[rel])).flatMap((sign) => [...(holders.get(sign) ?? [])]));
+    for (const from of candidates) {
       const { score, samePath } = memberOverlap(prevModules[from]!.members, e.members, hashes);
       if (score >= MIGRATE_THRESHOLD) pairs.push({ to: e.slug, from, score, samePath });
     }
