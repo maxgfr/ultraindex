@@ -176,6 +176,26 @@ describe("prose freshness end to end", () => {
     expect(after.errors.join("\n")).toContain("src/auth.ts");
   });
 
+  it("carries the prose of a Python package whose __init__.py is empty", () => {
+    mkdirSync(join(repo, "pay"));
+    writeFileSync(join(repo, "pay", "__init__.py"), "");
+    writeFileSync(join(repo, "pay", "core.py"), "def pay():\n    return 1\n");
+    build();
+    enrich("pay", "Takes the money.");
+    build();
+    renameSync(join(repo, "pay"), join(repo, "billing"));
+    build();
+    expect(readFileSync(join(out, "encyclopedia", "billing.md"), "utf8")).toContain("Takes the money.");
+    expect(loadManifest(out)!.orphaned).toEqual([]);
+
+    // An empty file is no sign of a move by itself.
+    rmSync(join(repo, "billing"), { recursive: true });
+    mkdirSync(join(repo, "other"));
+    writeFileSync(join(repo, "other", "__init__.py"), "");
+    build();
+    expect(loadManifest(out)!.orphaned).toEqual(["billing"]);
+  });
+
   it("does not carry a source pointer onto prose whose module disappeared", () => {
     build();
     enrich("src", "Handles login. [src/auth.ts:1]");

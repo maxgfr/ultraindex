@@ -41,7 +41,9 @@ const EMPTY_HASH = sha1("");
 
 // Shared members over all members. A member is shared when it kept its path or,
 // failing that, its content: renaming a directory changes every path in it, and
-// matching on paths alone would orphan the prose of an untouched module.
+// matching on paths alone would orphan the prose of an untouched module. An empty
+// file that moved says nothing either way and is left out of the count: with it, a
+// Python package of `__init__.py` and one module would share a third of itself.
 function memberOverlap(before: string[], now: string[], hashes: MemberHashes | undefined): number {
   const left = new Set(before);
   const moved: string[] = [];
@@ -51,19 +53,22 @@ function memberOverlap(before: string[], now: string[], hashes: MemberHashes | u
     else moved.push(rel);
   }
   const byHash = new Map<string, number>();
+  let empty = 0;
   for (const rel of left) {
     const h = hashes?.before[rel];
-    if (h && h !== EMPTY_HASH) byHash.set(h, (byHash.get(h) ?? 0) + 1);
+    if (h === EMPTY_HASH) empty++;
+    else if (h) byHash.set(h, (byHash.get(h) ?? 0) + 1);
   }
   for (const rel of moved) {
     const h = hashes?.now[rel];
+    if (h === EMPTY_HASH) empty++;
     const n = h ? (byHash.get(h) ?? 0) : 0;
     if (n > 0) {
       byHash.set(h!, n - 1);
       shared++;
     }
   }
-  const union = new Set(before).size + new Set(now).size - shared;
+  const union = new Set(before).size + new Set(now).size - shared - empty;
   return union === 0 ? 0 : shared / union;
 }
 
