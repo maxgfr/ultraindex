@@ -53,6 +53,9 @@ export function fencedLines(lines: string[]): boolean[] {
   return mask;
 }
 
+// A code span: a run of backticks, closed on its line by a run of the same length.
+export const CODE_SPAN = /(?<!`)(`+)(?!`)([^\n]*?)(?<!`)\1(?!`)/g;
+
 // Blank out regions where a `[file:line]` is NOT a load-bearing reference: fenced
 // code blocks, inline code spans, HTML comments, and markdown links `[t](u)`.
 // Without this, a decorative citation in an example block would falsely satisfy
@@ -63,7 +66,7 @@ function stripNonProse(text: string): string {
   return lines
     .map((l, i) => (fenced[i] ? " ".repeat(l.length) : l))
     .join("\n")
-    .replace(/`[^`\n]*`/g, (m) => " ".repeat(m.length))
+    .replace(CODE_SPAN, (m) => " ".repeat(m.length))
     // A markdown link `[text](url)` is removed ONLY when its text isn't itself a
     // file path — so a nav link `[guide](docs/x)` or `[Node.js](url)` is dropped,
     // but a real citation that happens to be followed by `(…)` still counts.

@@ -85,6 +85,22 @@ describe("runVerify (worklist)", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 
+  it("puts up for a verdict every citation the gate counts, whatever backticks stand around it", () => {
+    const repo = miniRepo();
+    const ans = join(repo, "ANSWER.md");
+    for (const [text, cited] of [
+      ["Backoff grows after a ` character\nand resets [src/retry.ts:2]\nafter another ` one.", ["src/retry.ts:2"]],
+      ["Backoff grows [src/retry.ts:2], unlike the example ``[src/util.ts:1]``.", ["src/retry.ts:2"]],
+      ["Backoff is ``a ` b`` here [src/retry.ts:2].", ["src/retry.ts:2"]],
+      ["Only an example: ``[src/util.ts:1]``.", []],
+    ] as const) {
+      writeFileSync(ans, text);
+      expect(parseCitations(text).map((c) => c.raw), text).toEqual(cited);
+      expect(runVerify(ans, repo).pairs.map((p) => p.citation), text).toEqual(cited);
+    }
+    rmSync(repo, { recursive: true, force: true });
+  });
+
   it("caps the worklist at maxVerify", () => {
     const repo = miniRepo();
     const ans = join(repo, "ANSWER.md");

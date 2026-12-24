@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ClaimEvidencePair, Verdict, VerdictKind, VerifyResult } from "./types.js";
-import { fencedLines, parseCitations, type Citation } from "./cite.js";
+import { CODE_SPAN, fencedLines, parseCitations, type Citation } from "./cite.js";
 import { readText, shortHash } from "./engine.js";
 
 // Bounds the verification loop (claim↔citation pairs adjudicated per run).
@@ -25,15 +25,16 @@ function stripHtmlComments(text: string): string {
 }
 // Mask inline code to spaces (length-preserving). Used for block-structure
 // detection AND fed to parseCitations, so a `[file:line]` inside backticks is
-// NOT read as a real citation.
+// NOT read as a real citation. A backtick nothing closes goes too: the lines of a
+// claim are joined, and two of them would hide what the gate counted in between.
 function stripInlineCode(line: string): string {
-  return line.replace(/`[^`\n]*`/g, " ");
+  return line.replace(CODE_SPAN, " ").replace(/`/g, " ");
 }
 // Same spans, but KEEP the inner text (drop only the backticks) — for the
 // human-facing claim digest, which must retain the identifier the citation is
 // about. Display-only; never fed to parseCitations.
 function stripInlineCodeText(line: string): string {
-  return line.replace(/`([^`\n]*)`/g, "$1");
+  return line.replace(CODE_SPAN, "$2");
 }
 function isHeadingOrRule(t: string): boolean {
   return /^#{1,6}\s/.test(t) || /^([-*_])\1{2,}$/.test(t);
