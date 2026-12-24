@@ -106,6 +106,12 @@ export interface CitationCheck {
   unresolved: { citation: Citation; reason: string }[];
 }
 
+// Does a citation that names no indexed file still claim to name one? A letter in
+// the extension tells `[server.ts:42]` from `[127.0.0.1:8080]`.
+export function meansFile(c: Citation): boolean {
+  return c.path.includes("/") || (c.start !== undefined && (/\.[A-Za-z][A-Za-z0-9]*$/.test(c.path) || LINE_OF_FILE.test(c.raw)));
+}
+
 // Validate citations against the index's file/line table. A token with a slash
 // or a line number is an intended citation and MUST resolve — `[server.ts:42]`
 // and `[Dockerfile:42]` name a line of a root file, not a product. A bare token
@@ -117,9 +123,7 @@ export function checkCitations(text: string, fileLines: Map<string, number>): Ci
   for (const c of parseCitations(text)) {
     const lines = fileLines.get(c.path);
     if (lines === undefined) {
-      // A letter in the extension tells `[server.ts:42]` from `[127.0.0.1:8080]`.
-      const named = c.start !== undefined && (/\.[A-Za-z][A-Za-z0-9]*$/.test(c.path) || LINE_OF_FILE.test(c.raw));
-      if (c.path.includes("/") || named) unresolved.push({ citation: c, reason: "no such file in the index" });
+      if (meansFile(c)) unresolved.push({ citation: c, reason: "no such file in the index" });
       // `[a.ts:4,9]`, `[a.ts:4-]`: a line reference nothing can check.
       else if (c.start === undefined && /\.[A-Za-z][A-Za-z0-9]*:\d[\d\s,;:\u2013-]*$/.test(c.path)) unresolved.push({ citation: c, reason: "not a line or a line range — use [path:line] or [path:start-end]" });
       continue; // bare non-resolving token → prose, ignore

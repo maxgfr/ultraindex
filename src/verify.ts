@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ClaimEvidencePair, Verdict, VerdictKind, VerifyResult } from "./types.js";
-import { CODE_SPAN, fencedLines, parseCitations, type Citation } from "./cite.js";
+import { CODE_SPAN, fencedLines, meansFile, parseCitations, type Citation } from "./cite.js";
 import { readText, shortHash } from "./engine.js";
 
 // Bounds the verification loop (claim↔citation pairs adjudicated per run).
@@ -212,8 +212,11 @@ export function bindClaimIds(pairs: ClaimEvidencePair[]): ClaimEvidencePair[] {
 
 // A syntactically valid citation to an empty/unreadable excerpt is not an
 // adjudicable pair. Complete mode must reject it, not shrink its denominator.
+// What the gate reads as prose (`[Node.js]`, the `[...slug]` inside a route) is
+// not a citation here either.
 export function unreadableClaimCitations(answerText: string, repo: string): string[] {
-  return [...new Set(claimPairs(answerText).flatMap(({ parse }) => parseCitations(parse).filter(c => !readExcerpt(repo, c)).map(c => c.raw)))];
+  const cited = (c: Citation): boolean => meansFile(c) || existsSync(join(repo, c.path));
+  return [...new Set(claimPairs(answerText).flatMap(({ parse }) => parseCitations(parse).filter(c => cited(c) && !readExcerpt(repo, c)).map(c => c.raw)))];
 }
 
 // The files verify keeps next to an answer, and how each one is recognized.

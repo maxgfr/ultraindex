@@ -69,6 +69,21 @@ describe("complete semantic verification", () => {
     adjudicate(repo, runVerify(answer, repo, { complete: true }).pairs);
     expect(checkAnswer(out, answer, { semantic: true })).toMatchObject({ ok: true, coverage: { expected: 42, covered: 42 } });
   });
+  it("asks no excerpt of a bracket the gate reads as prose", () => {
+    const { repo, answer } = fixture();
+    mkdirSync(join(repo, "app/[[...slug]]"), { recursive: true });
+    writeFileSync(join(repo, "app/[[...slug]]/page.tsx"), "export default function Page() {}\n");
+    const out = join(repo, ".ultraindex");
+    runBuild({ repo, out, mermaid: false, json: false }, "t");
+    writeFileSync(answer, "The page is served by [Node.js] on [127.0.0.1:8080] [app/[[...slug]]/page.tsx:1].");
+    const wl = runVerify(answer, repo, { complete: true });
+    expect(wl.pairs.map((p) => p.citation)).toEqual(["app/[[...slug]]/page.tsx:1"]);
+    adjudicate(repo, wl.pairs);
+    expect(checkAnswer(out, answer, { complete: true })).toMatchObject({ ok: true, coverage: { expected: 1, covered: 1 } });
+    writeFileSync(join(repo, "empty.ts"), "");
+    writeFileSync(answer, "Nothing is exported here [empty.ts].");
+    expect(() => runVerify(answer, repo, { complete: true })).toThrow(/empty\.ts/);
+  });
   it("never labels citationless substantive prose complete", () => {
     const { repo, out, answer } = fixture();
     writeFileSync(answer, readFileSync(answer, "utf8") + "\n\nThis additional assertion has no citation supporting its behavior.");
