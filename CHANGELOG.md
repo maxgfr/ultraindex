@@ -2,6 +2,32 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [7.16.20](https://github.com/maxgfr/ultraindex/compare/v7.16.19...v7.16.20) (2026-12-24)
+
+
+### Bug Fixes
+
+* **build:** never call an index fresh after a build that was cut short ([c81cb75](https://github.com/maxgfr/ultraindex/commit/c81cb754613e5306f1e8081a81eb2f5f1eecdd33))
+* **build:** write and read a cache.json longer than a string can be ([6f53512](https://github.com/maxgfr/ultraindex/commit/6f535122d408821ce1270c0bd32d4d10e78a66f7))
+* **check:** ask one verdict for each occurrence of a claim ([0e37d28](https://github.com/maxgfr/ultraindex/commit/0e37d289c23bd1c1d2af46913b459bf56279d89c))
+* **check:** let no source the answer does not cite support its claim ([1ac1db7](https://github.com/maxgfr/ultraindex/commit/1ac1db7451a28165a48976c99fd57bd5f08b3448))
+* **check:** void the verdict of an edited claim in a large answer too ([c1b0bf1](https://github.com/maxgfr/ultraindex/commit/c1b0bf172dadf4971d0bf385f5967f72516c4231))
+* **cite:** read the same code spans in the gate and in the worklist ([47f2e0e](https://github.com/maxgfr/ultraindex/commit/47f2e0e56d47a86bd3cb7834d3a6d80cde79a2aa))
+* **entries:** carry the prose of a renamed package whose __init__.py is empty ([de29a84](https://github.com/maxgfr/ultraindex/commit/de29a841d7e8fdec00e034830a3da1d0477bae10))
+* **entries:** give the prose of a renamed module to the module, not to a copy ([c641849](https://github.com/maxgfr/ultraindex/commit/c641849ee8fae8cc38606818465fffa74d2a8b0b))
+* **entries:** keep stale prose stale when a rename renames its regions ([bf047a1](https://github.com/maxgfr/ultraindex/commit/bf047a1bfb020959519add6af2f9d00d2d2b9c4c))
+* **verify:** ask no excerpt of a bracket the gate reads as prose ([844268d](https://github.com/maxgfr/ultraindex/commit/844268daca6ac336d3bbc89020c0c87f110dcde7))
+* **verify:** keep in the claim an identifier that a wrapped line holds alone ([dd88a1a](https://github.com/maxgfr/ultraindex/commit/dd88a1a842b9def89b7b7ff5db78a5e87f7b008b))
+* **verify:** take no blank lines for evidence, however long ([55a6b66](https://github.com/maxgfr/ultraindex/commit/55a6b660c95cc8e112597c7bdd6d0fc1c42d7218))
+* **verify:** void the verdict when the end of a long claim changes ([c847c44](https://github.com/maxgfr/ultraindex/commit/c847c4413a74469467ef91e088753f1b6075134d))
+
+
+### Performance Improvements
+
+* **delta:** start no git process for each staged file ([336fee1](https://github.com/maxgfr/ultraindex/commit/336fee1519af9edd3043a80203ef92175d8a4550))
+* **entries:** compare a renamed module only with those that share a file ([b14093e](https://github.com/maxgfr/ultraindex/commit/b14093e7d1d91d3c678a3f709a97deb3b9a91c05))
+* **find:** read the module links once per query ([dd4909d](https://github.com/maxgfr/ultraindex/commit/dd4909d35cb550f40f4d4b4c18f60c83af993108))
+
 ## [7.16.19](https://github.com/maxgfr/ultraindex/compare/v7.16.18...v7.16.19) (2026-12-24)
 
 
