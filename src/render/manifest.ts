@@ -48,7 +48,8 @@ export function buildManifest(
       // have moved underneath it. A moved digest means it was edited since the
       // last build, so it was written against the source as of now.
       const priorProse = prevMod?.prose;
-      const carried = priorProse?.digest === digest ? priorProse.source : undefined;
+      const found = sync.inheritedDigests[m.slug] ?? digest;
+      const carried = priorProse?.digest === found ? priorProse.source : undefined;
       // Stamping with no prior manifest AT ALL is a pointer with nothing behind
       // it: manifest.json was deleted, or the index predates this tracking, so
       // it records whatever the source happens to be now rather than what the

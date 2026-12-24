@@ -27,6 +27,9 @@ export interface SyncResult {
   // newSlug -> the predecessor slug its prose migrated from, so the manifest can
   // inherit the predecessor's source state and a rename cannot launder staleness.
   migrations: Record<string, string>;
+  // slug -> fingerprint of migrated or restored prose as it was found. The merge may
+  // rename its regions, so only this one can tell that nobody edited it.
+  inheritedDigests: Record<string, string>;
 }
 
 const MIGRATE_THRESHOLD = 0.5;
@@ -119,6 +122,7 @@ export function syncEntries(
   const humanKeys: Record<string, string[]> = {};
   const proseDigests: Record<string, string> = {};
   const migrations: Record<string, string> = {};
+  const inheritedDigests: Record<string, string> = {};
   const restored: string[] = [];
 
   // Candidate predecessors: old modules that no longer exist as current slugs.
@@ -145,6 +149,7 @@ export function syncEntries(
           migrated = humanBodies(oldText);
           consumed.add(best.slug);
           migrations[e.slug] = best.slug;
+          inheritedDigests[e.slug] = proseDigest(parseRegions(oldText).regions);
           notes.push(`migrated prose from "${best.slug}" → "${e.slug}" (member overlap ${best.score.toFixed(2)})`);
         }
       }
@@ -154,6 +159,7 @@ export function syncEntries(
       if (parkedText && parseRegions(parkedText).ok) {
         migrated = humanBodies(parkedText);
         restored.push(e.slug);
+        inheritedDigests[e.slug] = proseDigest(parseRegions(parkedText).regions);
         notes.push(`restored prose of "${e.slug}" from encyclopedia/_orphaned/`);
       }
     }
@@ -196,5 +202,5 @@ export function syncEntries(
   }
 
   const orphaned = listEntrySlugs(orphanDir).sort(byStr);
-  return { orphaned, restored, notes, humanKeys, proseDigests, migrations };
+  return { orphaned, restored, notes, humanKeys, proseDigests, migrations, inheritedDigests };
 }

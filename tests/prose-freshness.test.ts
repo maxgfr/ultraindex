@@ -225,6 +225,24 @@ describe("prose freshness end to end", () => {
     expect(holders()).not.toContain("half");
   });
 
+  it("does not launder staleness through a rename that renames a region of one's own", () => {
+    build();
+    enrich("src", "Handles login.");
+    const entry = join(out, "encyclopedia", "src.md");
+    writeFileSync(entry, `${readFileSync(entry, "utf8")}\n<!-- ui:human key=billing -->\nMy own notes.\n<!-- /ui:human key=billing -->\n`);
+    build();
+    writeFileSync(join(repo, "src", "more.ts"), "export const more = 1;\n");
+    build();
+    expect(runCheck(out, repo).proseStale).toEqual(["src"]);
+
+    renameSync(join(repo, "src"), join(repo, "core"));
+    build();
+    expect(readFileSync(join(out, "encyclopedia", "core.md"), "utf8")).toContain("My own notes.");
+    expect(runCheck(out, repo).proseStale).toEqual(["core"]);
+    build();
+    expect(runCheck(out, repo).proseStale).toEqual(["core"]);
+  });
+
   it("does not carry a source pointer onto prose whose module disappeared", () => {
     build();
     enrich("src", "Handles login. [src/auth.ts:1]");
