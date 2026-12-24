@@ -145,7 +145,7 @@ const CLAIM_MAX = 400;
 
 // Like a long excerpt: the judge must know the claim is cut, and a verdict must
 // not outlive an edit of the part not shown.
-function cutClaim(claim: string): string {
+export function cutClaim(claim: string): string {
   if (claim.length <= CLAIM_MAX) return claim;
   const mark = `… [claim cut, ${shortHash(claim)}: read the answer for the rest]`;
   return claim.slice(0, CLAIM_MAX - mark.length) + mark;

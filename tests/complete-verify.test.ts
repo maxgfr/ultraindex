@@ -44,6 +44,31 @@ describe("complete semantic verification", () => {
     expect(result.ok).toBe(false);
     expect(result.coverage).toEqual({ mode: "complete", expected: 41, covered: 40 });
   });
+  it("does not blame the cap for a claim edited, added or removed since the verdicts", () => {
+    const { repo, out, answer } = fixture();
+    const text = readFileSync(answer, "utf8");
+    for (const maxVerify of [40, 100]) {
+      writeFileSync(answer, text);
+      adjudicate(repo, runVerify(answer, repo, { maxVerify }).pairs);
+      expect(checkAnswer(out, answer, { semantic: true }).ok).toBe(true);
+      for (const edited of [
+        text.replace("Constant number 3 is", "Constant number 999 is"),
+        text.replace("Constant number 39 is", "Constant number 999 is"),
+        `Constant number 0 is the first one [src/many.ts:1].\n\n${text}`,
+      ]) {
+        writeFileSync(answer, edited);
+        const check = checkAnswer(out, answer, { semantic: true });
+        expect(check.ok).toBe(false);
+        expect(check.warnings ?? []).not.toContainEqual(expect.stringMatching(/worklist cap/));
+      }
+    }
+  });
+  it("accepts a complete ledger in the default mode, long claims included", () => {
+    const { repo, out, answer } = fixture();
+    writeFileSync(answer, "The constant is exported from the implementation. ".repeat(12) + "And that is all [src/many.ts:1].\n\n" + readFileSync(answer, "utf8"));
+    adjudicate(repo, runVerify(answer, repo, { complete: true }).pairs);
+    expect(checkAnswer(out, answer, { semantic: true })).toMatchObject({ ok: true, coverage: { expected: 42, covered: 42 } });
+  });
   it("never labels citationless substantive prose complete", () => {
     const { repo, out, answer } = fixture();
     writeFileSync(answer, readFileSync(answer, "utf8") + "\n\nThis additional assertion has no citation supporting its behavior.");

@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import { VERSION, type CheckResult, type FileRecord, type Manifest, type Verdict, type VerifyResult } from "./types.js";
-import { bindClaimIds, loadVerify, buildClaimPairs, citationlessClaims, unreadableClaimCitations, reduceVerdicts, revalidateVerdicts, verdictRowProblem, VERIFY_MAX } from "./verify.js";
+import { bindClaimIds, cutClaim, loadVerify, buildClaimPairs, citationlessClaims, unreadableClaimCitations, reduceVerdicts, revalidateVerdicts, verdictRowProblem, VERIFY_MAX } from "./verify.js";
 import { DEFAULT_MAX_FILES, scanRepo, readText, sha1, byStr } from "./engine.js";
 import { cappedNote, coverageNotes, isPartialNote, oversizedNote } from "./coverage.js";
 import { indexedRepo, loadGraph, loadManifest, indexPaths } from "./store.js";
@@ -310,8 +310,11 @@ export function checkAnswer(outDir: string, answerPath: string, opts: { semantic
       // pair, and two verdicts on one pair settle nothing.
       const idsOf = new Map<string, string[]>();
       for (const p of currentPairs) idsOf.set(pairKey(p), [...(idsOf.get(pairKey(p)) ?? []), p.claimId]);
+      let foreign = 0;
       const judged = rows.map((row) => {
-        const ids = idsOf.get(pairKey(row));
+        // A ledger made with --complete holds each claim in full.
+        const ids = idsOf.get(pairKey(opts.complete ? row : { ...row, claim: cutClaim(row.claim) }));
+        if (!ids) foreign++;
         // Not a pair of the answer: it may keep the id and the text of a claim that
         // is, and support it with a source the answer does not cite.
         if (!ids) return repoRoot ? { ...row, claimId: `${row.claimId} (not in the answer)` } : row;
@@ -364,8 +367,11 @@ export function checkAnswer(outDir: string, answerPath: string, opts: { semantic
       // coverage: a pair whose persisted verdict is null or unreadable is NOT
       // adjudicated, so it must not satisfy the guard.
       const expected = currentPairs.length;
-      const open = [...idsOf.values()].flat();
+      const open = currentPairs.filter((p) => idsOf.get(pairKey(p))!.includes(p.claimId));
       const covered = expected - open.length;
+      // The cap keeps the first pairs of the answer. A gap among them, or a verdict on
+      // a claim that is no longer there, is an edit made since and not the cap.
+      const edited = foreign > 0 || (open.length > 0 && currentPairs.indexOf(open[0]!) < covered);
       result.coverage = { mode: opts.complete ? "complete" : "sampled", expected, covered };
       if (opts.complete && expected === 0) { result.ok = false; errors.push("--complete: no verifiable claim pairs; cannot attest complete verification"); }
       if (covered === 0 && expected > 0) {
@@ -383,7 +389,7 @@ export function checkAnswer(outDir: string, answerPath: string, opts: { semantic
         // reader must catch. Only a large answer that genuinely exceeds the cap
         // has a legitimate reason for partial coverage (capping truncates); there
         // it stays a warning with the remedy of raising `--max-verify`.
-        if (opts.complete || expected <= VERIFY_MAX) {
+        if (opts.complete || expected <= VERIFY_MAX || edited) {
           result.ok = false;
           errors.push(
             `--semantic: only ${covered} of the answer's ${expected} verifiable claim↔citation pair(s) are adjudicated — ${expected - covered} claim(s) carry no verdict (a deleted verdict, or a claim added/edited after \`verify --apply\`); re-run \`verify\` on a fresh worklist and re-adjudicate before gating`,
