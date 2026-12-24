@@ -48,7 +48,7 @@ function tableCells(line: string): string {
   return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim()).join(" ");
 }
 function isListItem(line: string): boolean {
-  return /^\s*([-*+]|\d+\.)\s+\S/.test(line);
+  return /^\s*([-*+]|\d+[.)])\s+\S/.test(line);
 }
 
 function extractClaimUnits(text: string): ClaimUnit[] {
@@ -104,8 +104,8 @@ function extractClaimUnits(text: string): ClaimUnit[] {
         const ttD = lD.trim();
         if (tt === "" || isHeadingOrRule(tt) || isTableSep(l) || isTableRow(l)) break;
         if (isListItem(l)) {
-          items.push(l.replace(/^\s*([-*+]|\d+\.)\s+/, "").trim());
-          itemsD.push(lD.replace(/^\s*([-*+]|\d+\.)\s+/, "").trim());
+          items.push(l.replace(/^\s*([-*+]|\d+[.)])\s+/, "").trim());
+          itemsD.push(lD.replace(/^\s*([-*+]|\d+[.)])\s+/, "").trim());
         } else if (items.length) {
           items[items.length - 1] += " " + tt;
           itemsD[itemsD.length - 1] += " " + ttD;

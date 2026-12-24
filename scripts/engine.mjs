@@ -31660,7 +31660,7 @@ function tableCells(line2) {
   return line2.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c2) => c2.trim()).join(" ");
 }
 function isListItem(line2) {
-  return /^\s*([-*+]|\d+\.)\s+\S/.test(line2);
+  return /^\s*([-*+]|\d+[.)])\s+\S/.test(line2);
 }
 function extractClaimUnits(text) {
   const lines = stripHtmlComments(text).split("\n");
@@ -31715,8 +31715,8 @@ function extractClaimUnits(text) {
         const ttD = lD.trim();
         if (tt === "" || isHeadingOrRule(tt) || isTableSep(l) || isTableRow(l)) break;
         if (isListItem(l)) {
-          items.push(l.replace(/^\s*([-*+]|\d+\.)\s+/, "").trim());
-          itemsD.push(lD.replace(/^\s*([-*+]|\d+\.)\s+/, "").trim());
+          items.push(l.replace(/^\s*([-*+]|\d+[.)])\s+/, "").trim());
+          itemsD.push(lD.replace(/^\s*([-*+]|\d+[.)])\s+/, "").trim());
         } else if (items.length) {
           items[items.length - 1] += " " + tt;
           itemsD[itemsD.length - 1] += " " + ttD;

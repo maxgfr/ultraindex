@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runVerify, applyVerdicts } from "../src/verify.js";
+import { citationlessClaims, runVerify, applyVerdicts } from "../src/verify.js";
 import { checkAnswer } from "../src/check.js";
 import { parseCitations } from "../src/cite.js";
 import { runBuild } from "../src/build.js";
@@ -46,6 +46,21 @@ describe("runVerify (worklist)", () => {
       const gate = parseCitations(readFileSync(ans, "utf8")).map((c) => c.raw);
       expect(gate, name).toEqual(["src/retry.ts:2", "src/util.ts:1-2"]);
       expect(runVerify(ans, repo).pairs.map((p) => p.citation).sort(), name).toEqual(gate);
+    }
+  });
+  it("reads a numbered list written `1)` as a list, one claim per item", () => {
+    const repo = miniRepo();
+    const ans = join(repo, "ANSWER.md");
+    for (const mark of ["1.", "1)"]) {
+      const text = `${mark} The retry doubles the delay [src/retry.ts:2].\n${mark.replace("1", "2")} Two constants are exported [src/util.ts:1-2].\n`;
+      writeFileSync(ans, text);
+      const digests = Object.fromEntries(runVerify(ans, repo).pairs.map((p) => [p.citation, p.digest]));
+      expect(digests["src/retry.ts:2"], mark).not.toContain("constants");
+      expect(digests["src/util.ts:1-2"], mark).not.toContain("retry doubles");
+      expect(digests["src/util.ts:1-2"], mark).not.toMatch(/^\d/);
+      expect(citationlessClaims(`${mark} carts never pile up in the shop\n${mark.replace("1", "2")} a nightly job deletes them [src/a.ts:3]`), mark).toEqual([
+        "carts never pile up in the shop",
+      ]);
     }
   });
   it("pairs each claim with its cited file:line excerpt", () => {
