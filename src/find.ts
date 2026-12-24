@@ -22,13 +22,19 @@ const MAX_FILES = 8;
 // it never errors.
 const MIN_COSINE = 0.25;
 
-// Related module slugs, both directions, deduped and capped.
+// Related module slugs, both directions, deduped and capped. One pass over the
+// edges for the whole graph: a broad query asks for every module.
+const relatedSlugs = new WeakMap<Graph, Map<string, Set<string>>>();
 function moduleNeighbors(graph: Graph, slug: string): string[] {
-  const ns = [
-    ...graph.moduleEdges.filter((e) => e.from === slug).map((e) => e.to),
-    ...graph.moduleEdges.filter((e) => e.to === slug).map((e) => e.from),
-  ];
-  return [...new Set(ns)].sort(byStr).slice(0, 8);
+  let near = relatedSlugs.get(graph);
+  if (!near) {
+    relatedSlugs.set(graph, (near = new Map(graph.modules.map((m) => [m.slug, new Set<string>()]))));
+    for (const e of graph.moduleEdges) {
+      near.get(e.from)?.add(e.to);
+      near.get(e.to)?.add(e.from);
+    }
+  }
+  return [...(near.get(slug) ?? [])].sort(byStr).slice(0, 8);
 }
 
 function textOf(parts: (string | undefined)[]): string {
