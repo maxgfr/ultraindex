@@ -196,6 +196,35 @@ describe("prose freshness end to end", () => {
     expect(loadManifest(out)!.orphaned).toEqual(["billing"]);
   });
 
+  it("gives the prose of a renamed module to the module itself, not to a copy", () => {
+    const put = (rel: string): void => {
+      mkdirSync(join(repo, rel, ".."), { recursive: true });
+      writeFileSync(join(repo, rel), `export const ${rel.at(-4)} = 1;\n`);
+    };
+    const holders = (): string[] =>
+      Object.keys(loadManifest(out)!.modules).filter((s) => readFileSync(join(out, "encyclopedia", `${s}.md`), "utf8").includes("Written for this one."));
+
+    // The folder stays where it is: only its slug changes, since "a-b" now collides.
+    put("a/b/x.ts");
+    build();
+    enrich("a-b", "Written for this one.");
+    build();
+    put("a-b/x.ts");
+    build();
+    expect(holders().map((s) => loadManifest(out)!.modules[s]!.members)).toEqual([["a/b/x.ts"]]);
+
+    // Renamed whole, while half of it is copied to a folder that sorts first.
+    for (const f of ["a", "b", "c", "d"]) put(`old/${f}.ts`);
+    build();
+    enrich("old", "Written for this one.");
+    build();
+    renameSync(join(repo, "old"), join(repo, "zoo"));
+    for (const f of ["a", "b"]) put(`half/${f}.ts`);
+    build();
+    expect(holders()).toContain("zoo");
+    expect(holders()).not.toContain("half");
+  });
+
   it("does not carry a source pointer onto prose whose module disappeared", () => {
     build();
     enrich("src", "Handles login. [src/auth.ts:1]");

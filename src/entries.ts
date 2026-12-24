@@ -44,7 +44,7 @@ const EMPTY_HASH = sha1("");
 // matching on paths alone would orphan the prose of an untouched module. An empty
 // file that moved says nothing either way and is left out of the count: with it, a
 // Python package of `__init__.py` and one module would share a third of itself.
-function memberOverlap(before: string[], now: string[], hashes: MemberHashes | undefined): number {
+function memberOverlap(before: string[], now: string[], hashes: MemberHashes | undefined): { score: number; samePath: boolean } {
   const left = new Set(before);
   const moved: string[] = [];
   let shared = 0;
@@ -52,6 +52,7 @@ function memberOverlap(before: string[], now: string[], hashes: MemberHashes | u
     if (left.delete(rel)) shared++;
     else moved.push(rel);
   }
+  const kept = shared;
   const byHash = new Map<string, number>();
   let empty = 0;
   for (const rel of left) {
@@ -69,7 +70,34 @@ function memberOverlap(before: string[], now: string[], hashes: MemberHashes | u
     }
   }
   const union = new Set(before).size + new Set(now).size - shared - empty;
-  return union === 0 ? 0 : shared / union;
+  return union === 0 ? { score: 0, samePath: false } : { score: shared / union, samePath: kept / union >= MIGRATE_THRESHOLD };
+}
+
+// new slug -> the gone module whose prose it inherits. The best match first, and
+// the files that stayed in place before any that only look the same: a copy whose
+// slug sorts first must not take the prose of the module it was copied from.
+function successors(
+  entries: EntryInput[],
+  goneOld: string[],
+  prevModules: Record<string, PrevModule>,
+  hashes: MemberHashes | undefined,
+): Map<string, { slug: string; score: number }> {
+  const pairs: { to: string; from: string; score: number; samePath: boolean }[] = [];
+  for (const e of entries) {
+    for (const from of goneOld) {
+      const { score, samePath } = memberOverlap(prevModules[from]!.members, e.members, hashes);
+      if (score >= MIGRATE_THRESHOLD) pairs.push({ to: e.slug, from, score, samePath });
+    }
+  }
+  pairs.sort((a, b) => Number(b.samePath) - Number(a.samePath) || b.score - a.score || byStr(a.to, b.to) || byStr(a.from, b.from));
+  const out = new Map<string, { slug: string; score: number }>();
+  const taken = new Set<string>();
+  for (const { to, from, score } of pairs) {
+    if (out.has(to) || taken.has(from)) continue;
+    out.set(to, { slug: from, score });
+    taken.add(from);
+  }
+  return out;
 }
 
 // Write every current module's encyclopedia entry, preserving human prose and
@@ -96,20 +124,19 @@ export function syncEntries(
   // Candidate predecessors: old modules that no longer exist as current slugs.
   const goneOld = Object.keys(prevModules).filter((s) => !currentSlugs.has(s));
 
+  // Only a brand-new slug can be the successor of a gone module.
+  const heirs = goneOld.length ? entries.filter((e) => !readIfExists(entryPath(e.slug))) : [];
+  const inherits = successors(heirs, goneOld, prevModules, hashes);
+
   for (const e of entries.slice().sort((a, b) => byStr(a.slug, b.slug))) {
     const path = entryPath(e.slug);
     const existing = readIfExists(path);
 
     // If this is a brand-new slug, see if it is the rename successor of a gone
-    // module (best member-overlap above threshold) and migrate that prose.
+    // module and migrate that prose.
     let migrated: Map<string, string> | undefined;
     if (!existing) {
-      let best: { slug: string; score: number } | null = null;
-      for (const old of goneOld) {
-        if (consumed.has(old)) continue;
-        const score = memberOverlap(prevModules[old]!.members, e.members, hashes);
-        if (score >= MIGRATE_THRESHOLD && (!best || score > best.score)) best = { slug: old, score };
-      }
+      const best = inherits.get(e.slug);
       if (best) {
         const oldText = readIfExists(entryPath(best.slug));
         // Unparseable fences yield no bodies to migrate: leave the file for the
