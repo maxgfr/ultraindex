@@ -368,14 +368,13 @@ describe.skipIf(!have("git"))("runDelta — git integration", () => {
 
   it("--staged names no symbol from the lines of a file that also has unstaged changes", () => {
     const repo = makeRepo();
-    const git = (...args: string[]) => sh("git", ["-C", repo, ...args]);
     const two = (v: number): string =>
       `export function alpha(): number {\n  return 1;\n}\n\nexport function beta(): number {\n  return ${v};\n}\n`;
     const file = join(repo, "src/a.ts");
     writeFileSync(file, two(2));
-    expect(git("commit", "-q", "-am", "beta").ok).toBe(true);
+    git(repo, "commit", "-q", "-am", "beta");
     writeFileSync(file, two(3));
-    git("add", "src/a.ts");
+    git(repo, "add", "src/a.ts");
     // The unstaged part puts gamma on the lines where the staged file holds beta.
     writeFileSync(file, "export function gamma(): number {\n  let n = 0;\n  n += 1;\n  n += 2;\n  return n;\n}\n" + two(3));
     const res = runDelta(build(repo), repo, { staged: true });
