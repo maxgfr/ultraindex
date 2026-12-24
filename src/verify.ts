@@ -145,14 +145,16 @@ const EXCERPT_MAX = 800;
 function readExcerpt(repo: string, c: Citation): string {
   // The indexer's reader: another encoding read as UTF-8 turns every accent into the same mark.
   const lines = readText(join(repo, c.path)).split("\n");
-  if (c.start === undefined) return lines.slice(0, 40).join("\n").slice(0, EXCERPT_MAX).trim();
-  const s = Math.max(1, c.start) - 1;
-  const e = Math.max(c.start, c.end ?? c.start);
+  const s = Math.max(1, c.start ?? 1) - 1;
+  const e = c.start === undefined ? lines.length : Math.max(c.start, c.end ?? c.start);
   const range = lines.slice(s, e).join("\n");
-  if (range.length <= EXCERPT_MAX) return range.trim();
+  const shown = c.start === undefined ? lines.slice(0, 40).join("\n") : range;
+  if (shown.length <= EXCERPT_MAX && shown.trimEnd() === range.trimEnd()) return range.trim();
   // The judge must know the excerpt is cut, and the gate must notice an edit
-  // anywhere in the cited range: the fingerprint covers the part not shown.
-  return `${range.slice(0, EXCERPT_MAX).trim()}\n… [excerpt cut at ${EXCERPT_MAX} of ${range.length} characters, range ${shortHash(range)}: open the file for the rest]`;
+  // anywhere in the cited range (the whole file when the citation names no
+  // line): the fingerprint covers the part not shown.
+  const cut = Math.min(shown.length, EXCERPT_MAX);
+  return `${shown.slice(0, cut).trim()}\n… [excerpt cut at ${cut} of ${range.length} characters, range ${shortHash(range)}: open the file for the rest]`;
 }
 
 // Phase A — build the claim↔citation verification worklist. For every claim in

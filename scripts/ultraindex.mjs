@@ -32563,13 +32563,14 @@ function claimPairs(text) {
 var EXCERPT_MAX = 800;
 function readExcerpt(repo, c2) {
   const lines = readText(join41(repo, c2.path)).split("\n");
-  if (c2.start === void 0) return lines.slice(0, 40).join("\n").slice(0, EXCERPT_MAX).trim();
-  const s = Math.max(1, c2.start) - 1;
-  const e = Math.max(c2.start, c2.end ?? c2.start);
+  const s = Math.max(1, c2.start ?? 1) - 1;
+  const e = c2.start === void 0 ? lines.length : Math.max(c2.start, c2.end ?? c2.start);
   const range = lines.slice(s, e).join("\n");
-  if (range.length <= EXCERPT_MAX) return range.trim();
-  return `${range.slice(0, EXCERPT_MAX).trim()}
-\u2026 [excerpt cut at ${EXCERPT_MAX} of ${range.length} characters, range ${shortHash(range)}: open the file for the rest]`;
+  const shown = c2.start === void 0 ? lines.slice(0, 40).join("\n") : range;
+  if (shown.length <= EXCERPT_MAX && shown.trimEnd() === range.trimEnd()) return range.trim();
+  const cut = Math.min(shown.length, EXCERPT_MAX);
+  return `${shown.slice(0, cut).trim()}
+\u2026 [excerpt cut at ${cut} of ${range.length} characters, range ${shortHash(range)}: open the file for the rest]`;
 }
 function buildClaimPairs(answerText, repo, opts = {}) {
   const pairs = [];

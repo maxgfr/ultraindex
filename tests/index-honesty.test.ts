@@ -235,4 +235,21 @@ describe("grounding", () => {
     write("src/long.ts", [...lines.slice(0, 59), "export const value59 = null;"].join("\n"));
     expect(checkAnswer(out, p, { semantic: true, repo }).ok).toBe(false);
   });
+
+  it("an edit past the shown head of a file cited without lines voids its verdict", () => {
+    const lines = Array.from({ length: 60 }, (_, i) => `const v${i} = ${i};`);
+    write("src/head.ts", lines.join("\n"));
+    write("src/short.ts", `${lines.slice(0, 40).join("\n")}\n`);
+    build();
+    const p = answer("It holds numbers [src/head.ts].");
+    const { pairs } = runVerify(p, repo);
+    expect(pairs[0]!.digest).toContain("const v39 = 39;\n… [excerpt cut at ");
+    writeFileSync(join(root, "v.json"), JSON.stringify(pairs.map((x) => ({ ...x, verdict: "supported", note: "" }))));
+    applyVerdicts(root, join(root, "v.json"));
+    expect(checkAnswer(out, p, { semantic: true, repo }).ok).toBe(true);
+    write("src/head.ts", [...lines.slice(0, 59), "const v59 = null;"].join("\n"));
+    expect(checkAnswer(out, p, { semantic: true, repo }).ok).toBe(false);
+    // A file shown whole keeps the digest it always had.
+    expect(runVerify(answer("It holds numbers [src/short.ts]."), repo).pairs[0]!.digest).toBe(lines.slice(0, 40).join("\n"));
+  });
 });
