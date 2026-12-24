@@ -500,6 +500,21 @@ describe("runVerify claim digest (display vs parse decoupling)", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 
+  it("voids the verdict when the end of a long claim changes", () => {
+    const long = "The client retries a failed request and waits a little longer each time. ".repeat(7);
+    const { repo, ans } = repoWith(`${long}It gives up in the end [src/retry.ts:2].`);
+    const out = join(repo, ".ultraindex");
+    runBuild({ repo, out, mermaid: false, json: false }, "t");
+    const [pair] = runVerify(ans, repo).pairs;
+    expect(pair!.claim).toMatch(/claim cut, [0-9a-f]+: read the answer/);
+    writeFileSync(join(repo, "v.json"), JSON.stringify([{ ...pair, verdict: "supported", note: "" }]));
+    applyVerdicts(repo, join(repo, "v.json"), { answerPath: ans });
+    expect(checkAnswer(out, ans, { semantic: true, repo }).ok).toBe(true);
+    writeFileSync(ans, `${long}It never gives up [src/retry.ts:2].`);
+    expect(checkAnswer(out, ans, { semantic: true, repo }).ok).toBe(false);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
   it("keeps an identifier that a wrapped line holds alone", () => {
     for (const bullet of ["", "- "]) {
       const { repo, ans } = repoWith(`${bullet}The backoff is computed by\n\`retryAll\`\nand reset here [src/retry.ts:2].`);

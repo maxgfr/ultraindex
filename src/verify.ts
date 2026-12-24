@@ -141,6 +141,16 @@ function claimPairs(text: string): { parse: string; display: string }[] {
   return out;
 }
 
+const CLAIM_MAX = 400;
+
+// Like a long excerpt: the judge must know the claim is cut, and a verdict must
+// not outlive an edit of the part not shown.
+function cutClaim(claim: string): string {
+  if (claim.length <= CLAIM_MAX) return claim;
+  const mark = `… [claim cut, ${shortHash(claim)}: read the answer for the rest]`;
+  return claim.slice(0, CLAIM_MAX - mark.length) + mark;
+}
+
 const EXCERPT_MAX = 800;
 
 // Read the cited excerpt from the repo: the lines [start..end] of the cited
@@ -180,7 +190,7 @@ export function buildClaimPairs(answerText: string, repo: string, opts: { comple
     claimNo++;
     const claimId = `C${claimNo}`;
     const normalized = display.replace(/\s+/g, " ").trim();
-    const claimText = opts.complete ? normalized : normalized.slice(0, 400);
+    const claimText = opts.complete ? normalized : cutClaim(normalized);
     for (const c of cites) {
       const digest = readExcerpt(repo, c);
       if (!digest) continue; // unresolved/dangling — the mechanical check handles it
