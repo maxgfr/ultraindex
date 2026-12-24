@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [7.16.18](https://github.com/maxgfr/ultraindex/compare/v7.16.17...v7.16.18) (2026-12-24)
+
+
+### Bug Fixes
+
+* **build:** do not take someone's graph.json for an index ([d322b20](https://github.com/maxgfr/ultraindex/commit/d322b20da2986fb49ea8c757696723dc36a5db3c))
+* **check:** follow a copied index whose neighbours are all under docs ([92c3bf9](https://github.com/maxgfr/ultraindex/commit/92c3bf96d45ed7de944c56fcb131f42af7653310))
+* **delta:** do not name symbols from the lines of a partly staged file ([8c4cc24](https://github.com/maxgfr/ultraindex/commit/8c4cc24758fd99db4968467be3448db387ffde3b))
+* **delta:** fail when git cannot read the changes ([fa70fdc](https://github.com/maxgfr/ultraindex/commit/fa70fdcc36eb4d8baebe19e4298ed4d9bb9740b6))
+* **merge:** keep a migrated region whose new key is taken ([b47bad4](https://github.com/maxgfr/ultraindex/commit/b47bad4a031e4bf8e0846eb974391155c4992a10))
+* **symbols:** look up a name that every object has ([ccb6a89](https://github.com/maxgfr/ultraindex/commit/ccb6a892820a58457de11ac6129ca800d7b943ac))
+* **verify:** do not leave ok in VERIFY.json when --complete fails ([3c3479a](https://github.com/maxgfr/ultraindex/commit/3c3479a220b9483e31d7bc0de94e1d0e0d48fb5f))
+* **verify:** put up for a verdict every claim the citation gate counts ([6946a18](https://github.com/maxgfr/ultraindex/commit/6946a1845ae1d54de0e44c683f9f5d6fef9674f5))
+* **verify:** read an excerpt in the encoding of its file ([2741a27](https://github.com/maxgfr/ultraindex/commit/2741a27feda1009473b71478ead4632b4332525c))
+* **verify:** replace only a file with the whole worklist title ([f3fc6c0](https://github.com/maxgfr/ultraindex/commit/f3fc6c0d7d6bf0683618b59be0a0e298966a5ad5))
+
 ## [7.16.17](https://github.com/maxgfr/ultraindex/compare/v7.16.16...v7.16.17) (2026-12-23)
 
 
