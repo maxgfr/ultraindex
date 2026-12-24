@@ -35,15 +35,34 @@ function looksLikePath(s: string): boolean {
   return /\//.test(s) || /\.[A-Za-z0-9]{1,8}(:\d|$)/.test(s) || LINE_OF_FILE.test(s);
 }
 
+// Which lines belong to a fenced code block. The citation gate and the verify
+// worklist both read this one: when each had its own idea of a fence, a claim the
+// gate had counted was never put up for a verdict. A fence is closed by its own
+// character, at least as long; a marker nothing closes is text.
+export function fencedLines(lines: string[]): boolean[] {
+  const mask = new Array<boolean>(lines.length).fill(false);
+  for (let i = 0; i < lines.length; i++) {
+    const open = /^\s*(?:>\s?)*\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?=[^`]*$)|~{3,})/.exec(lines[i]!)?.[1];
+    if (!open) continue;
+    const close = new RegExp(`^\\s*(?:>\\s?)*\\s*${open[0]}{${open.length},}\\s*$`);
+    const end = lines.findIndex((l, j) => j > i && close.test(l));
+    if (end === -1) continue;
+    mask.fill(true, i, end + 1);
+    i = end;
+  }
+  return mask;
+}
+
 // Blank out regions where a `[file:line]` is NOT a load-bearing reference: fenced
 // code blocks, inline code spans, HTML comments, and markdown links `[t](u)`.
 // Without this, a decorative citation in an example block would falsely satisfy
 // the gate (the critical bypass). Newlines are preserved so structure is intact.
 function stripNonProse(text: string): string {
-  return text
-    .replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " "))
-    .replace(/```[\s\S]*?```/g, (m) => m.replace(/[^\n]/g, " "))
-    .replace(/~~~[\s\S]*?~~~/g, (m) => m.replace(/[^\n]/g, " "))
+  const lines = text.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " ")).split("\n");
+  const fenced = fencedLines(lines);
+  return lines
+    .map((l, i) => (fenced[i] ? " ".repeat(l.length) : l))
+    .join("\n")
     .replace(/`[^`\n]*`/g, (m) => " ".repeat(m.length))
     // A markdown link `[text](url)` is removed ONLY when its text isn't itself a
     // file path — so a nav link `[guide](docs/x)` or `[Node.js](url)` is dropped,

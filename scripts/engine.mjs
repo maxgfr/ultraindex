@@ -31562,8 +31562,23 @@ var LINE_OF_FILE = /^(?!(?:localhost|RFC|ISO|PEP|ISBN):)[^\s:]*[A-Za-z][^\s:]*:\
 function looksLikePath(s) {
   return /\//.test(s) || /\.[A-Za-z0-9]{1,8}(:\d|$)/.test(s) || LINE_OF_FILE.test(s);
 }
+function fencedLines(lines) {
+  const mask = new Array(lines.length).fill(false);
+  for (let i2 = 0; i2 < lines.length; i2++) {
+    const open = /^\s*(?:>\s?)*\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?=[^`]*$)|~{3,})/.exec(lines[i2])?.[1];
+    if (!open) continue;
+    const close = new RegExp(`^\\s*(?:>\\s?)*\\s*${open[0]}{${open.length},}\\s*$`);
+    const end = lines.findIndex((l, j) => j > i2 && close.test(l));
+    if (end === -1) continue;
+    mask.fill(true, i2, end + 1);
+    i2 = end;
+  }
+  return mask;
+}
 function stripNonProse(text) {
-  return text.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " ")).replace(/```[\s\S]*?```/g, (m) => m.replace(/[^\n]/g, " ")).replace(/~~~[\s\S]*?~~~/g, (m) => m.replace(/[^\n]/g, " ")).replace(/`[^`\n]*`/g, (m) => " ".repeat(m.length)).replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, (m, t) => looksLikePath(t.trim()) ? m : " ".repeat(m.length));
+  const lines = text.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " ")).split("\n");
+  const fenced = fencedLines(lines);
+  return lines.map((l, i2) => fenced[i2] ? " ".repeat(l.length) : l).join("\n").replace(/`[^`\n]*`/g, (m) => " ".repeat(m.length)).replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, (m, t) => looksLikePath(t.trim()) ? m : " ".repeat(m.length));
 }
 function parseCitations(text) {
   const prose = stripNonProse(text);
@@ -31630,19 +31645,6 @@ function stripInlineCode(line2) {
 function stripInlineCodeText(line2) {
   return line2.replace(/`([^`\n]*)`/g, "$1");
 }
-function codeMask(lines) {
-  const mask = new Array(lines.length).fill(false);
-  let inFence = false;
-  for (let i2 = 0; i2 < lines.length; i2++) {
-    if (/^\s*(```|~~~)/.test(lines[i2])) {
-      mask[i2] = true;
-      inFence = !inFence;
-      continue;
-    }
-    mask[i2] = inFence;
-  }
-  return mask;
-}
 function isHeadingOrRule(t) {
   return /^#{1,6}\s/.test(t) || /^([-*_])\1{2,}$/.test(t);
 }
@@ -31660,7 +31662,7 @@ function isListItem(line2) {
 }
 function extractClaimUnits(text) {
   const lines = stripHtmlComments(text).split("\n");
-  const code = codeMask(lines);
+  const code = fencedLines(lines);
   const units = [];
   let prose = [];
   let proseD = [];

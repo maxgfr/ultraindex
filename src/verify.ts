@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ClaimEvidencePair, Verdict, VerdictKind, VerifyResult } from "./types.js";
-import { parseCitations, type Citation } from "./cite.js";
+import { fencedLines, parseCitations, type Citation } from "./cite.js";
 import { shortHash } from "./engine.js";
 
 // Bounds the verification loop (claim↔citation pairs adjudicated per run).
@@ -35,19 +35,6 @@ function stripInlineCode(line: string): string {
 function stripInlineCodeText(line: string): string {
   return line.replace(/`([^`\n]*)`/g, "$1");
 }
-function codeMask(lines: string[]): boolean[] {
-  const mask = new Array(lines.length).fill(false);
-  let inFence = false;
-  for (let i = 0; i < lines.length; i++) {
-    if (/^\s*(```|~~~)/.test(lines[i]!)) {
-      mask[i] = true;
-      inFence = !inFence;
-      continue;
-    }
-    mask[i] = inFence;
-  }
-  return mask;
-}
 function isHeadingOrRule(t: string): boolean {
   return /^#{1,6}\s/.test(t) || /^([-*_])\1{2,}$/.test(t);
 }
@@ -66,7 +53,7 @@ function isListItem(line: string): boolean {
 
 function extractClaimUnits(text: string): ClaimUnit[] {
   const lines = stripHtmlComments(text).split("\n");
-  const code = codeMask(lines);
+  const code = fencedLines(lines);
   const units: ClaimUnit[] = [];
   let prose: string[] = []; // masked (drives structure + parsing)
   let proseD: string[] = []; // display (identifiers kept)

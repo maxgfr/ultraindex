@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runVerify, applyVerdicts } from "../src/verify.js";
 import { checkAnswer } from "../src/check.js";
+import { parseCitations } from "../src/cite.js";
 import { runBuild } from "../src/build.js";
 
 function miniRepo(): string {
@@ -31,6 +32,22 @@ function writeVerdicts(dir: string, map: Record<string, string>): string {
 }
 
 describe("runVerify (worklist)", () => {
+  it("keeps every claim the citation gate counts, whatever the code fences around it", () => {
+    const repo = miniRepo();
+    const ans = join(repo, "ANSWER.md");
+    const claims = ["The retry doubles the delay [src/retry.ts:2].", "Two constants are exported [src/util.ts:1-2]."];
+    for (const [name, fence] of [
+      ["never closed", "```ts\nretry();"],
+      ["in a list item", "- ```ts\n  retry();\n  ```"],
+      ["holding the other marker", "```md\n~~~\n```"],
+      ["longer than the one it quotes", "````md\n```ts\n[src/util.ts:1]\n````"],
+    ] as const) {
+      writeFileSync(ans, `${claims[0]}\n\n${fence}\n\n${claims[1]}\n`);
+      const gate = parseCitations(readFileSync(ans, "utf8")).map((c) => c.raw);
+      expect(gate, name).toEqual(["src/retry.ts:2", "src/util.ts:1-2"]);
+      expect(runVerify(ans, repo).pairs.map((p) => p.citation).sort(), name).toEqual(gate);
+    }
+  });
   it("pairs each claim with its cited file:line excerpt", () => {
     const repo = miniRepo();
     const ans = join(repo, "ANSWER.md");
