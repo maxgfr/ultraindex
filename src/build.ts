@@ -27,7 +27,7 @@ import { renderIndex } from "./render/index-md.js";
 import { renderMermaid } from "./render/mermaid.js";
 import { buildManifest, renderManifestJson } from "./render/manifest.js";
 import { syncEntries, type EntryInput } from "./entries.js";
-import { assertBuildable, loadManifest, loadCache, indexPaths } from "./store.js";
+import { assertBuildable, loadManifest, loadCache, saveCache, indexPaths } from "./store.js";
 import { writeFileIfChanged, removeFile, ensureDir } from "./output.js";
 import { renderSearchCache } from "./search.js";
 import { renderCallersCache } from "./callers.js";
@@ -219,25 +219,20 @@ export function runBuild(opts: BuildOptions, builtAt: string): BuildResult {
 	);
 	writeFileIfChanged(paths.manifest, renderManifestJson(manifest));
 
-	// Refresh the extraction cache for the next build (skipped with --no-cache).
-	// Written last and excluded from the byte-identical guarantee — it is build
-	// state, not part of the index.
-	if (!opts.noCache) {
-		const files: ExtractionCache["files"] = {};
-		for (const f of scan.files)
-			files[f.rel] = {
-				hash: f.hash,
-				record: f,
-				size: f.size,
-				mtimeMs: scan.mtimes.get(f.rel),
-			};
-		const cacheOut: ExtractionCache = {
+	// Refresh the extraction cache for the next build (skipped with --no-cache, or
+	// when this one took every record from it). Written last and excluded from the
+	// byte-identical guarantee — it is build state, not part of the index.
+	if (!opts.noCache && scan.cacheDirty) {
+		const head = {
 			schemaVersion: SCHEMA_VERSION,
 			extractorVersion: EXTRACTOR_VERSION,
 			grammars: loadedGrammars(scan.files.map((f) => f.ext)),
-			files,
 		};
-		writeFileIfChanged(paths.cache, JSON.stringify(cacheOut) + "\n");
+		const entry = (f: FileRecord): [string, ExtractionCache["files"][string]] => [
+			f.rel,
+			{ hash: f.hash, record: f, size: f.size, mtimeMs: scan.mtimes.get(f.rel) },
+		];
+		saveCache(opts.out, head, scan.files.map(entry));
 	}
 
 	return { outDir: opts.out, graph, manifest, capped: scan.capped };

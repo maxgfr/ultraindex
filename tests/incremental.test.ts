@@ -1,9 +1,10 @@
-import { describe, it, expect } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync } from "node:fs";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runBuild } from "../src/build.js";
-import { loadGraph } from "../src/store.js";
+import { loadCache, loadGraph, saveCache } from "../src/store.js";
+import { EXTRACTOR_VERSION, SCHEMA_VERSION } from "../src/types.js";
 
 const TIME = "2026-01-01T00:00:00.000Z";
 
@@ -132,5 +133,57 @@ describe("incremental build (cache.json)", () => {
     const syms = JSON.parse(read(out, "symbols.json"));
     expect(syms.defs.GHOST).toBeUndefined();
     expect(syms.defs.alpha).toBeTruthy();
+  });
+});
+
+// V8 holds no string above 512 MB, and the records of some 50,000 files are longer:
+// `build` wrote the whole index, then died with "Invalid string length", every time.
+// A lower ceiling stands in for V8's.
+describe("a cache.json longer than a string can be", () => {
+  const ceiling = (cap: number): void => {
+    const { stringify } = JSON;
+    const { toString } = Buffer.prototype;
+    const checked = (text: string): string => {
+      if (text?.length > cap) throw new RangeError("Invalid string length");
+      return text;
+    };
+    vi.spyOn(JSON, "stringify").mockImplementation((...args: unknown[]) => checked((stringify as any)(...args)));
+    vi.spyOn(Buffer.prototype, "toString").mockImplementation(function (this: Buffer, ...args: unknown[]) {
+      return checked((toString as any).apply(this, args));
+    });
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it("does not stop the build", () => {
+    const files = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`src/c${i}.ts`, Array.from({ length: 200 }, (_, j) => `call${i}x${j}();\n`).join("")]));
+    const root = repo(files);
+    const cold = outDir();
+    runBuild({ repo: root, out: cold, mermaid: false, json: false }, TIME);
+    const size = (f: string): number => statSync(join(cold, f)).size;
+    expect(size("cache.json")).toBeGreaterThan(size("graph.json") * 1.5);
+    ceiling(size("cache.json") * 0.9);
+    const out = outDir();
+    runBuild({ repo: root, out, mermaid: false, json: false }, TIME);
+    vi.restoreAllMocks();
+    expect(read(out, "cache.json")).toBe(read(cold, "cache.json"));
+    expect(Object.keys(JSON.parse(read(out, "cache.json")).files)).toHaveLength(40);
+    expect(loadCache(out)!.size).toBe(40);
+  });
+
+  it("is read back whole", () => {
+    const out = outDir();
+    const head = { schemaVersion: SCHEMA_VERSION, extractorVersion: EXTRACTOR_VERSION, grammars: [] };
+    const names = ["__proto__", "7", "a\n\u2028é.md", ...Array.from({ length: 40 }, (_, i) => `f${i}.md`)];
+    const entries = names.map((rel, i): [string, any] => [rel, { hash: String(i), record: { rel, ext: ".md", summary: "é\n".repeat(200_000 + i) } }]);
+    ceiling(18_000_000);
+    for (const some of [entries, entries.slice(0, 1), []]) {
+      saveCache(out, head, some);
+      expect([...loadCache(out)!].sort()).toEqual(some.slice().sort());
+    }
+    vi.restoreAllMocks();
+    saveCache(out, head, entries.slice(0, 5));
+    const whole = readFileSync(join(out, "cache.json"));
+    writeFileSync(join(out, "cache.json"), whole.subarray(0, whole.length - 200));
+    expect(loadCache(out)).toBeUndefined();
   });
 });

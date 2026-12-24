@@ -1,8 +1,8 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { SCHEMA_VERSION, EXTRACTOR_VERSION } from "./types.js";
 import type { ExtractionCache, Graph, Manifest, SymbolIndex } from "./types.js";
-import { readIfExists } from "./output.js";
+import { readIfExists, writeFilePieces } from "./output.js";
 import { grammarKeyForExt, grammarReady } from "./engine.js";
 
 // Canonical paths inside an index output directory.
@@ -152,11 +152,58 @@ export function loadSymbols(outDir: string): SymbolIndex | undefined {
   }
 }
 
+// cache.json: its head on the first line, then one entry a line. Written and read
+// back an entry at a time, never as ONE string: V8 holds none above 512 MB, and the
+// records of some 50,000 files are longer. It is plain JSON all the same.
+type CacheEntry = ExtractionCache["files"][string];
+const HEAD_END = '"files":{';
+const PIECE = 1 << 24;
+
+function* cacheText(head: Omit<ExtractionCache, "files">, files: Iterable<[string, CacheEntry]>): Generator<string> {
+  let piece = `${JSON.stringify(head).slice(0, -1)},${HEAD_END}`;
+  let sep = "\n";
+  for (const [rel, entry] of files) {
+    piece += `${sep}${JSON.stringify(rel)}:${JSON.stringify(entry)}`;
+    sep = ",\n";
+    if (piece.length >= PIECE) {
+      yield piece;
+      piece = "";
+    }
+  }
+  yield `${piece}\n}}\n`;
+}
+
+export function saveCache(outDir: string, head: Omit<ExtractionCache, "files">, files: Iterable<[string, CacheEntry]>): void {
+  writeFilePieces(indexPaths(outDir).cache, cacheText(head, files));
+}
+
+function parseCache(bytes: Buffer): ExtractionCache {
+  const headEnd = bytes.indexOf(10);
+  const head = bytes.subarray(0, Math.max(0, headEnd)).toString("utf8");
+  // One line, as an earlier version wrote it.
+  if (!head.endsWith(HEAD_END)) return JSON.parse(bytes.toString("utf8")) as ExtractionCache;
+  const end = bytes.lastIndexOf("\n}}\n");
+  if (end < headEnd) throw new SyntaxError("cache.json: cut short");
+  // No prototype: a file named `__proto__` is a key like any other.
+  const files: ExtractionCache["files"] = Object.create(null);
+  // Whole lines, as many at a time as fit in a piece, or one that does not.
+  for (let from = headEnd + 1; from < end; ) {
+    let to = end;
+    if (end - from > PIECE) {
+      to = bytes.lastIndexOf(10, from + PIECE);
+      if (to < from) to = bytes.indexOf(10, from);
+    }
+    // Without the comma before the line break.
+    const entries = JSON.parse(`{${bytes.subarray(from, to === end ? to : to - 1).toString("utf8")}}`) as ExtractionCache["files"];
+    for (const rel of Object.keys(entries)) files[rel] = entries[rel]!;
+    from = to + 1;
+  }
+  return { ...(JSON.parse(`${head}}}`) as ExtractionCache), files };
+}
+
 function readCache(outDir: string): ExtractionCache | undefined {
-  const raw = readIfExists(indexPaths(outDir).cache);
-  if (raw === undefined) return undefined;
   try {
-    const c = JSON.parse(raw) as ExtractionCache;
+    const c = parseCache(readFileSync(indexPaths(outDir).cache));
     const current = c.schemaVersion === SCHEMA_VERSION && c.extractorVersion === EXTRACTOR_VERSION;
     return current && Array.isArray(c.grammars) && c.files ? c : undefined;
   } catch {

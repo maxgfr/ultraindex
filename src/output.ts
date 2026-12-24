@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, readdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 // Read a file if it exists, else undefined. Never throws.
@@ -21,6 +21,15 @@ export function writeFileIfChanged(path: string, content: string): boolean {
   writeFileSync(tmp, content);
   renameSync(tmp, path);
   return true;
+}
+
+// The same replacement for a text that comes in pieces, too long for one string.
+export function writeFilePieces(path: string, pieces: Iterable<string>): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.tmp`;
+  writeFileSync(tmp, "");
+  for (const piece of pieces) appendFileSync(tmp, piece);
+  renameSync(tmp, path);
 }
 
 // Move a file, creating the destination dir. No-op if the source is missing.
