@@ -352,7 +352,8 @@ export function checkAnswer(outDir: string, answerPath: string, opts: { semantic
 
       // Coverage guard, matched by IDENTITY (claim + citation + digest; claimId is
       // positional so it is excluded) — never by count, which a stale or foreign
-      // VERIFY.json can coincidentally satisfy. Size "expected" the SAME way verify
+      // VERIFY.json can coincidentally satisfy. One verdict covers one pair: a
+      // claim written twice needs two, as in the worklist. Size "expected" the SAME way verify
       // does (claim units with a resolvable, readable excerpt) — NOT the raw
       // mechanical citation count, which also counts citations in headings or to
       // empty files that verify can never pair. Use the SAME repo `verify` resolved
@@ -361,8 +362,8 @@ export function checkAnswer(outDir: string, answerPath: string, opts: { semantic
       // coverage: a pair whose persisted verdict is null or unreadable is NOT
       // adjudicated, so it must not satisfy the guard.
       const expected = currentPairs.length;
-      const adjudicated = new Set(rows.map(pairKey));
-      const covered = currentPairs.filter((p) => adjudicated.has(pairKey(p))).length;
+      const open = [...idsOf.values()].flat();
+      const covered = expected - open.length;
       result.coverage = { mode: opts.complete ? "complete" : "sampled", expected, covered };
       if (opts.complete && expected === 0) { result.ok = false; errors.push("--complete: no verifiable claim pairs; cannot attest complete verification"); }
       if (covered === 0 && expected > 0) {

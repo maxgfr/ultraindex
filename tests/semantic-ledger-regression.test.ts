@@ -117,6 +117,18 @@ describe("check --semantic: an incomplete persisted verdict fails closed", () =>
     rmSync(repo, { recursive: true, force: true });
   });
 
+  it("fails when a claim written twice has one verdict", () => {
+    const claim = "The backoff function is exported [src/util.ts:2].";
+    const { repo, out, ans } = greenChain(`${claim}\n\n${claim}`);
+    patchVerdicts(repo, (rows) => rows.slice(0, 1));
+    for (const complete of [false, true]) {
+      const r = checkAnswer(out, ans, { semantic: true, complete });
+      expect(r.ok).toBe(false);
+      expect(r.coverage).toMatchObject({ expected: 2, covered: 1 });
+    }
+    rmSync(repo, { recursive: true, force: true });
+  });
+
   it("control: an untouched, fully adjudicated ledger still passes green", () => {
     const { repo, out, ans } = greenChain(TWO_CLAIMS);
     const r = checkAnswer(out, ans, { semantic: true });
