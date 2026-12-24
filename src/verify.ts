@@ -161,6 +161,7 @@ function readExcerpt(repo: string, c: Citation): string {
   const s = Math.max(1, c.start ?? 1) - 1;
   const e = c.start === undefined ? lines.length : Math.max(c.start, c.end ?? c.start);
   const range = lines.slice(s, e).join("\n");
+  if (range.trim() === "") return "";
   const shown = c.start === undefined ? lines.slice(0, 40).join("\n") : range;
   if (shown.length <= EXCERPT_MAX && shown.trimEnd() === range.trimEnd()) return range.trim();
   // The judge must know the excerpt is cut, and the gate must notice an edit

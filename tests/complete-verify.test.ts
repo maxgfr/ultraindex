@@ -161,6 +161,9 @@ describe("complete semantic verification", () => {
     expect(checkAnswer(out, answer, { semantic: true }).ok).toBe(true);
     expect(checkAnswer(out, answer, { complete: true }).ok).toBe(false);
     expect(() => runVerify(answer, repo, { complete: true })).toThrow(/empty|unreadable/i);
+    // Longer than an excerpt may be, and no less empty.
+    writeFileSync(source, readFileSync(source, "utf8").replace("export const v39 = 39;", " ".repeat(801)));
+    expect(runVerify(answer, repo).pairs).toHaveLength(39);
   });
 
   it("requires the entire long claim in complete mode and rejects a stale suffix verdict", () => {
