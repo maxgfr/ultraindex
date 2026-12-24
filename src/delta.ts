@@ -1,5 +1,6 @@
 import { join, relative, isAbsolute } from "node:path";
-import { statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import type { DiffSpec } from "./engine.js";
 import {
   isGitWorktree,
@@ -108,6 +109,7 @@ export function runDelta(outDir: string, repo: string, opts: { base?: string; st
     const stale: string[] = [];
     const absent: string[] = [];
     const partly: string[] = [];
+    const blobs = opts.staged ? stagedBlobs(repo) : undefined;
     for (const f of files) {
       if (f.status === "deleted") {
         if (manifest.fileHashes[f.path] !== undefined) stale.push(f.path);
@@ -154,7 +156,7 @@ export function runDelta(outDir: string, repo: string, opts: { base?: string; st
       else if (sha1(text) !== recorded) stale.push(f.path);
       // The index describes the file on disk; the hunks of a staged diff count the
       // lines of the staged one. When they differ, no line of one maps to the other.
-      else if (opts.staged) {
+      else if (blobs && blobs.get(f.path) !== blobId(abs)) {
         const blob = sh("git", ["-C", repo, "cat-file", "blob", `:./${f.path}`]);
         const lf = (t: string): string => t.replace(/\r\n/g, "\n");
         if (!blob.ok || lf(blob.stdout) !== lf(text)) partly.push(f.path);
@@ -200,6 +202,21 @@ export function runDelta(outDir: string, repo: string, opts: { base?: string; st
         : n,
     ),
   };
+}
+
+// path -> id of its staged content. Read in one process, and with no `git diff` of
+// the working tree, which would run the filters the repository configures.
+function stagedBlobs(repo: string): Map<string, string> {
+  const res = sh("git", ["-C", repo, "ls-files", "--stage", "-z"]);
+  return new Map(res.stdout.split("\0").flatMap((line) => {
+    const m = /^\d+ ([0-9a-f]+) 0\t([\s\S]+)$/.exec(line);
+    return m ? [[m[2]!, m[1]!]] : [];
+  }));
+}
+
+function blobId(path: string): string {
+  const bytes = readFileSync(path);
+  return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
 
 // The human panel. Stdout-only by design: delta output is ephemeral per-
