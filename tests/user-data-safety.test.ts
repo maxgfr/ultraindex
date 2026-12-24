@@ -173,6 +173,15 @@ describe("verify only replaces its own files", () => {
     expect(snapshot()).toEqual(before);
   });
 
+  it("VERIFY.json does not say ok when --complete refused the verdicts", () => {
+    expect(cli(["verify", "--answer", "A.md", "--complete"]).code).toBe(0);
+    const { pairs } = readJson("VERIFY.todo.json");
+    write("verdicts.json", JSON.stringify(pairs.map((p: object) => ({ ...p, verdict: "supported" }))));
+    write("A.md", `${CLAIM}\nThe constant b is two [b.ts:1].\n`);
+    expect(cli(["verify", "--answer", "A.md", "--apply", "verdicts.json", "--complete"]).code).toBe(1);
+    expect(readJson("VERIFY.json")).toMatchObject({ ok: false, problems: [expect.stringContaining("only 1 of the answer's 2")] });
+  });
+
   it("someone's VERIFY.json is not replaced by the verdicts", () => {
     expect(cli(["verify", "--answer", "A.md"]).code).toBe(0);
     write("v.json", JSON.stringify(readJson("VERIFY.todo.json").pairs.map((p: object) => ({ ...p, verdict: "supported", note: "" }))));

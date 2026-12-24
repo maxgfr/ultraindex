@@ -14,7 +14,7 @@ import { runMap } from "./mapcmd.js";
 import { runDelta, formatDeltaPanel } from "./delta.js";
 import { runStatus } from "./status.js";
 import { runCheck, checkAnswer } from "./check.js";
-import { runVerify, applyVerdicts, formatVerifyReport, VERIFY_MAX } from "./verify.js";
+import { runVerify, applyVerdicts, formatVerifyReport, recordFailure, VERIFY_MAX } from "./verify.js";
 import { runDossier, runAsk } from "./explain.js";
 import { listPhases, orchestrateRun } from "./orchestrate.js";
 import { phaseSpec } from "./orchestrate-templates.js";
@@ -876,7 +876,7 @@ function cmdVerify(p: Parsed): void {
       if (p.bools.has("complete")) {
         const out = resolveOut(p, resolve(p.values.repo ?? "."));
         const gate = checkAnswer(out, answerPath, { complete: true, repo: resolveRepoRoot(p, out) });
-        if (!gate.ok) { for (const error of gate.errors) process.stderr.write(error + "\n"); res = { ...res, ok: false }; }
+        if (!gate.ok) { for (const error of gate.errors) process.stderr.write(error + "\n"); res = { ...res, ok: false }; recordFailure(dir, gate.errors); }
       }
     } catch (e) {
       fail((e as Error).message); // clean message, no stack trace

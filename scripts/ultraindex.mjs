@@ -32810,6 +32810,10 @@ function applyVerdicts(dir, verdictsPath, opts = {}) {
   writeFileSync8(join41(dir, "VERIFY.json"), JSON.stringify({ ...result, verdicts }, null, 2));
   return result;
 }
+function recordFailure(dir, problems) {
+  const p = join41(dir, "VERIFY.json");
+  writeFileSync8(p, JSON.stringify({ ...JSON.parse(readFileSync24(p, "utf8")), ok: false, problems }, null, 2));
+}
 function citationlessClaims(text) {
   const out2 = [];
   const substantive = (masked) => masked.trim().replace(/\s+/g, " ").length > 15;
@@ -35701,6 +35705,7 @@ function cmdVerify(p) {
         if (!gate.ok) {
           for (const error of gate.errors) process.stderr.write(error + "\n");
           res = { ...res, ok: false };
+          recordFailure(dir, gate.errors);
         }
       }
     } catch (e) {

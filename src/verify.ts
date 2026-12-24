@@ -455,6 +455,12 @@ export function applyVerdicts(dir: string, verdictsPath: string | string[], opts
   return result;
 }
 
+// The gate refused the verdicts just written: VERIFY.json must not say they passed.
+export function recordFailure(dir: string, problems: string[]): void {
+  const p = join(dir, "VERIFY.json");
+  writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, "utf8")), ok: false, problems }, null, 2));
+}
+
 // Claim units (text sentences / list items) of a substantive length that carry
 // NO citation — grounding is not enforced on them. Returned as display text for a
 // non-failing `check --answer` warning that nudges toward per-claim citations.
