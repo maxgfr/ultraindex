@@ -94,6 +94,15 @@ describe("syncEntries — rename + disappear", () => {
     expect(res.notes.join(" ")).toMatch(/migrated prose/);
   });
 
+  it("keeps both bodies when a migrated key is already the name of another region", () => {
+    const migrated = new Map([["details", "First."], ["migrated-details", "Second."]]);
+    for (const order of [migrated, new Map([...migrated].reverse())]) {
+      const merged = mergeEntry(spec(), undefined, order);
+      expect(merged.content).toContain("First.");
+      expect(merged.content).toContain("Second.");
+    }
+  });
+
   it("moves prose of a truly-removed module to _orphaned, never deletes it", () => {
     const dir = tmp();
     seedEntry(dir, "gone", "Important historical context.");

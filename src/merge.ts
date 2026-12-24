@@ -172,9 +172,11 @@ export function mergeEntry(
   const appended = new Map<string, string>();
   for (const [key, body] of existingHuman) if (!specKeys.has(key)) appended.set(key, body);
   if (migrated) {
+    const own = new Set(appended.keys());
     for (const [key, body] of migrated) {
-      if (specKeys.has(key) || appended.has(key)) continue;
-      const mk = key.startsWith("migrated-from-") || key.startsWith("orphan-") ? key : `migrated-${key}`;
+      if (specKeys.has(key) || own.has(key)) continue;
+      let mk = key.startsWith("migrated-from-") || key.startsWith("orphan-") ? key : `migrated-${key}`;
+      while (appended.has(mk)) mk = `migrated-${mk}`;
       appended.set(mk, body);
       migratedKeysUsed.push(mk);
     }

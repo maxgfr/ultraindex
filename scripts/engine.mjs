@@ -30386,9 +30386,11 @@ function mergeEntry(spec, existing, migrated) {
   const appended = /* @__PURE__ */ new Map();
   for (const [key, body2] of existingHuman) if (!specKeys.has(key)) appended.set(key, body2);
   if (migrated) {
+    const own = new Set(appended.keys());
     for (const [key, body2] of migrated) {
-      if (specKeys.has(key) || appended.has(key)) continue;
-      const mk = key.startsWith("migrated-from-") || key.startsWith("orphan-") ? key : `migrated-${key}`;
+      if (specKeys.has(key) || own.has(key)) continue;
+      let mk = key.startsWith("migrated-from-") || key.startsWith("orphan-") ? key : `migrated-${key}`;
+      while (appended.has(mk)) mk = `migrated-${mk}`;
       appended.set(mk, body2);
       migratedKeysUsed.push(mk);
     }
