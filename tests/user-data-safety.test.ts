@@ -304,6 +304,20 @@ describe("check looks at the checkout and the files that are there", () => {
     expect(cli(["check"]).code).toBe(0);
   });
 
+  it("also when its only neighbours sit beside it under docs/", () => {
+    const docs = join(root, "site");
+    mkdirSync(join(docs, "docs"), { recursive: true });
+    writeFileSync(join(docs, "docs", "help.ts"), "export const help = 1;\n");
+    runBuild({ repo: docs, out: join(docs, "docs", "ultraindex"), mermaid: false, json: false }, "2026-01-01T00:00:00.000Z");
+    const copy = join(root, "copy");
+    cpSync(docs, copy, { recursive: true });
+    renameSync(join(copy, "docs", "help.ts"), join(copy, "docs", "guide.ts"));
+    expect(indexedRepo(join(copy, "docs", "ultraindex"))).toBe(copy);
+    // The index alone, at the same depth, still describes the repo that was indexed.
+    cpSync(join(docs, "docs", "ultraindex"), join(root, "alone", "docs", "ultraindex"), { recursive: true });
+    expect(indexedRepo(join(root, "alone", "docs", "ultraindex"))).toBe(docs);
+  });
+
   it("an index copied away alone still describes the repo that was indexed", () => {
     build();
     cpSync(out, join(root, "alone", ".ultraindex"), { recursive: true });

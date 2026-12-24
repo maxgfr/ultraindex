@@ -123,8 +123,8 @@ export function indexedRepo(outDir: string, manifest = loadManifest(outDir)): st
 }
 
 function hasOtherContent(root: string, out: string): boolean {
-  const top = out.split(/[\\/]/)[0];
-  return readdirSync(root).some((name) => name !== top && (name === ".git" || !name.startsWith(".")));
+  const parts = out.split(/[\\/]/);
+  return parts.some((part, i) => readdirSync(join(root, ...parts.slice(0, i))).some((name) => name !== part && (name === ".git" || !name.startsWith("."))));
 }
 
 // Changed files `build` would still take from its cache: same size and mtime,

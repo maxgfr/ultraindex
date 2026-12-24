@@ -31015,8 +31015,8 @@ function indexedRepo(outDir, manifest = loadManifest(outDir)) {
   return existsSync15(repo) ? repo : void 0;
 }
 function hasOtherContent(root, out2) {
-  const top = out2.split(/[\\/]/)[0];
-  return readdirSync5(root).some((name2) => name2 !== top && (name2 === ".git" || !name2.startsWith(".")));
+  const parts2 = out2.split(/[\\/]/);
+  return parts2.some((part, i2) => readdirSync5(join35(root, ...parts2.slice(0, i2))).some((name2) => name2 !== part && (name2 === ".git" || !name2.startsWith("."))));
 }
 function loadSymbols(outDir) {
   const raw = readIfExists(indexPaths(outDir).symbols);
