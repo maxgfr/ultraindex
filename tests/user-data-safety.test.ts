@@ -77,6 +77,16 @@ describe("build only replaces an index", () => {
     expect(snapshot()).toEqual(before);
   });
 
+  it("someone's graph.json with a schemaVersion of its own is not taken for an index", () => {
+    write("wiki/graph.json", '{"schemaVersion":1,"data":[1]}\n');
+    write("wiki/INDEX.md", "# My notes\n");
+    const before = snapshot();
+    const r = cli(["build", "--out", join(repo, "wiki"), "--no-mermaid"]);
+    expect(r.code).toBe(1);
+    expect(r.text).toContain(join(repo, "wiki", "INDEX.md"));
+    expect(snapshot()).toEqual(before);
+  });
+
   it("an index is rebuilt in place: whole, interrupted, or kept only as its readable files", () => {
     out = join(repo, "docs", "ultraindex");
     build();

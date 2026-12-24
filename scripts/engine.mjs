@@ -30962,7 +30962,7 @@ function holdsIndex(outDir) {
   const versioned = [graph, manifest].some((p) => {
     try {
       const doc = JSON.parse(readIfExists(p) ?? "null");
-      return typeof doc?.schemaVersion === "number";
+      return typeof doc?.schemaVersion === "number" && (p === graph ? Array.isArray(doc.files) : typeof doc.fileHashes === "object");
     } catch {
       return false;
     }

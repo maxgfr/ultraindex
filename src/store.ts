@@ -48,8 +48,8 @@ function holdsIndex(outDir: string): boolean {
   const { graph, manifest, index } = indexPaths(outDir);
   const versioned = [graph, manifest].some((p) => {
     try {
-      const doc = JSON.parse(readIfExists(p) ?? "null") as { schemaVersion?: unknown } | null;
-      return typeof doc?.schemaVersion === "number";
+      const doc = JSON.parse(readIfExists(p) ?? "null") as { schemaVersion?: unknown; files?: unknown; fileHashes?: unknown } | null;
+      return typeof doc?.schemaVersion === "number" && (p === graph ? Array.isArray(doc.files) : typeof doc.fileHashes === "object");
     } catch {
       return false;
     }
