@@ -78,6 +78,9 @@ export function runCheck(outDir: string, repo: string, opts: CheckOptions = {}):
     }
   }
   const nodes = new Set(graph.files.map((f) => f.rel));
+  if (Object.keys(recorded).some((rel) => !nodes.has(rel)) || graph.files.some((f) => !(f.rel in recorded))) {
+    errors.push("graph.json and manifest.json do not list the same files (a build that was cut short) — re-run `ultraindex build`");
+  }
   for (const e of graph.fileEdges) {
     if (!e.dangling && !nodes.has(e.to)) errors.push(`edge ${e.from} → ${e.to} (${e.kind}) points at a non-existent node`);
   }

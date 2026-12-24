@@ -75,6 +75,47 @@ describe("an index with a hole says so", () => {
   });
 });
 
+describe("a build that was cut short", () => {
+  // symbols.json comes after the entries and graph.json, and before the manifest.
+  const interrupted = (): void => {
+    const symbols = join(out, "symbols.json");
+    const kept = readFileSync(symbols, "utf8");
+    rmSync(symbols);
+    mkdirSync(symbols);
+    expect(() => build()).toThrow();
+    rmSync(symbols, { recursive: true });
+    writeFileSync(symbols, kept);
+  };
+
+  it("is not fresh once the source is back to what the manifest knew", () => {
+    const old = "export const a = 1;\n";
+    write("src/a.ts", old);
+    build();
+    write("src/a.ts", `${old}export const b = 2;\n`);
+    interrupted();
+    write("src/a.ts", old);
+    expect(runCheck(out, repo)).toMatchObject({ ok: false, stale: true });
+    build();
+    expect(runCheck(out, repo).ok).toBe(true);
+  });
+
+  it("is not fresh when the file it was adding is gone, or the one it was dropping is back", () => {
+    build();
+    write("src/new.ts", "export const n = 1;\n");
+    interrupted();
+    rmSync(join(repo, "src/new.ts"));
+    expect(runCheck(out, repo).errors.join("\n")).toMatch(/cut short.*ultraindex build/);
+    build();
+    expect(runCheck(out, repo).ok).toBe(true);
+
+    const text = readFileSync(join(repo, "src/billing/charge.ts"), "utf8");
+    rmSync(join(repo, "src/billing/charge.ts"));
+    interrupted();
+    write("src/billing/charge.ts", text);
+    expect(runCheck(out, repo).errors.join("\n")).toMatch(/cut short.*ultraindex build/);
+  });
+});
+
 describe("incremental and full builds agree", () => {
   it("records extracted without a grammar are not reused once it is loaded", () => {
     build();

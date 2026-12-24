@@ -41,6 +41,16 @@ export interface BuildResult {
 	capped: boolean; // the walk hit --max-files; the index is partial
 }
 
+// The manifest without the hash of any file whose content is no longer the one it
+// records; undefined when there is none.
+function forgetChanged(prev: Manifest, files: FileRecord[]): Manifest | undefined {
+	const changed = files.filter((f) => (prev.fileHashes[f.rel] ?? f.hash) !== f.hash);
+	if (!changed.length) return undefined;
+	const fileHashes = { ...prev.fileHashes };
+	for (const f of changed) delete fileHashes[f.rel];
+	return { ...prev, fileHashes };
+}
+
 // The full deterministic pipeline: scan → resolve → group → graph → render →
 // idempotent write. The model is never involved; this is pure file work. Throws,
 // before any write, when opts.out holds files that no build put there.
@@ -126,6 +136,13 @@ export function runBuild(opts: BuildOptions, builtAt: string): BuildResult {
 	// and delta can read them without recomputing.
 	const surprises = computeSurprises(graph);
 	if (surprises.length) graph.surprises = surprises;
+
+	// A build cut short between the first artifact and the manifest leaves two
+	// generations side by side, and `check` compares the source with the manifest
+	// alone: restore the source, and it would call them fresh. What changed is taken
+	// out of the old manifest before anything is written.
+	const interim = prev && forgetChanged(prev, scan.files);
+	if (interim) writeFileIfChanged(paths.manifest, renderManifestJson(interim));
 
 	const edgeIndex = buildEntryEdgeIndex(graph, moduleOf);
 	const entryInputs: EntryInput[] = graph.modules.map((m) => ({
