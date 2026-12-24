@@ -32994,6 +32994,7 @@ function runDelta(outDir, repo, opts) {
     const maxBytes = manifest.scan?.maxBytes ?? 1024 * 1024;
     const stale = [];
     const absent = [];
+    const partly = [];
     for (const f of files) {
       if (f.status === "deleted") {
         if (manifest.fileHashes[f.path] !== void 0) stale.push(f.path);
@@ -33020,6 +33021,11 @@ function runDelta(outDir, repo, opts) {
       const recorded = manifest.fileHashes[f.path];
       if (recorded === void 0) absent.push(f.path);
       else if (sha1(text) !== recorded) stale.push(f.path);
+      else if (opts.staged) {
+        const blob = sh("git", ["-C", repo, "cat-file", "blob", `:./${f.path}`]);
+        const lf = (t) => t.replace(/\r\n/g, "\n");
+        if (!blob.ok || lf(blob.stdout) !== lf(text)) partly.push(f.path);
+      }
     }
     if (stale.length) {
       stale.sort(byStr);
@@ -33027,6 +33033,13 @@ function runDelta(outDir, repo, opts) {
         error: `index is stale for ${stale.length} changed file(s) (${stale.slice(0, 5).join(", ")}) \u2014 run \`ultraindex build\` first`,
         stale
       };
+    }
+    if (partly.length) {
+      partly.sort(byStr);
+      for (const path of partly) hunks.delete(path);
+      notes.push(
+        `${partly.length} staged file(s) also have unstaged changes (${partly.slice(0, 5).join(", ")}${partly.length > 5 ? ", \u2026" : ""}) \u2014 no symbol attribution for them; commit or stash the unstaged part to get it`
+      );
     }
     if (absent.length) {
       absent.sort(byStr);

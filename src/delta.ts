@@ -107,6 +107,7 @@ export function runDelta(outDir: string, repo: string, opts: { base?: string; st
     const maxBytes = manifest.scan?.maxBytes ?? 1024 * 1024;
     const stale: string[] = [];
     const absent: string[] = [];
+    const partly: string[] = [];
     for (const f of files) {
       if (f.status === "deleted") {
         if (manifest.fileHashes[f.path] !== undefined) stale.push(f.path);
@@ -151,6 +152,13 @@ export function runDelta(outDir: string, repo: string, opts: { base?: string; st
       // which is both true and actionable.
       if (recorded === undefined) absent.push(f.path);
       else if (sha1(text) !== recorded) stale.push(f.path);
+      // The index describes the file on disk; the hunks of a staged diff count the
+      // lines of the staged one. When they differ, no line of one maps to the other.
+      else if (opts.staged) {
+        const blob = sh("git", ["-C", repo, "cat-file", "blob", `:./${f.path}`]);
+        const lf = (t: string): string => t.replace(/\r\n/g, "\n");
+        if (!blob.ok || lf(blob.stdout) !== lf(text)) partly.push(f.path);
+      }
     }
     if (stale.length) {
       stale.sort(byStr);
@@ -160,6 +168,14 @@ export function runDelta(outDir: string, repo: string, opts: { base?: string; st
           "run `ultraindex build` first",
         stale,
       };
+    }
+    if (partly.length) {
+      partly.sort(byStr);
+      for (const path of partly) hunks.delete(path);
+      notes.push(
+        `${partly.length} staged file(s) also have unstaged changes (${partly.slice(0, 5).join(", ")}${partly.length > 5 ? ", …" : ""}) — ` +
+          "no symbol attribution for them; commit or stash the unstaged part to get it",
+      );
     }
     if (absent.length) {
       absent.sort(byStr);
