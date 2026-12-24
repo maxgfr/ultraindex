@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [7.16.19](https://github.com/maxgfr/ultraindex/compare/v7.16.18...v7.16.19) (2026-12-24)
+
+
+### Bug Fixes
+
+* **verify:** read "1)" as a list item, so each item is its own claim ([fc11d6a](https://github.com/maxgfr/ultraindex/commit/fc11d6a76c760244f66f19808f2c11fb956fecf9))
+* **verify:** void a verdict on a whole file when a line past its head changes ([14b56e9](https://github.com/maxgfr/ultraindex/commit/14b56e94b2b403761fce86ad73ea592a920a62c3))
+
 ## [7.16.18](https://github.com/maxgfr/ultraindex/compare/v7.16.17...v7.16.18) (2026-12-24)
 
 
