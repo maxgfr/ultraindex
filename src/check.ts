@@ -312,7 +312,9 @@ export function checkAnswer(outDir: string, answerPath: string, opts: { semantic
       for (const p of currentPairs) idsOf.set(pairKey(p), [...(idsOf.get(pairKey(p)) ?? []), p.claimId]);
       const judged = rows.map((row) => {
         const ids = idsOf.get(pairKey(row));
-        if (!ids) return row;
+        // Not a pair of the answer: it may keep the id and the text of a claim that
+        // is, and support it with a source the answer does not cite.
+        if (!ids) return repoRoot ? { ...row, claimId: `${row.claimId} (not in the answer)` } : row;
         const at = Math.max(0, ids.indexOf(row.claimId));
         const [claimId] = ids.splice(at, 1);
         if (claimId === undefined) {

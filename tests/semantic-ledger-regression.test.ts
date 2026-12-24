@@ -129,6 +129,20 @@ describe("check --semantic: an incomplete persisted verdict fails closed", () =>
     rmSync(repo, { recursive: true, force: true });
   });
 
+  it("does not let a source the answer never cites support an unsupported claim", () => {
+    const { repo, out, ans } = greenChain(ONE_CLAIM);
+    patchVerdicts(repo, ([row]) => [
+      { ...row, verdict: "unsupported" },
+      { ...row, citation: "src/util.ts:3", digest: "return 2;" },
+    ]);
+    for (const complete of [false, true]) {
+      const r = checkAnswer(out, ans, { semantic: true, complete });
+      expect(r.ok).toBe(false);
+      expect(r.semantic?.failures.map((f) => f.citation)).toEqual(["src/util.ts:2"]);
+    }
+    rmSync(repo, { recursive: true, force: true });
+  });
+
   it("control: an untouched, fully adjudicated ledger still passes green", () => {
     const { repo, out, ans } = greenChain(TWO_CLAIMS);
     const r = checkAnswer(out, ans, { semantic: true });
