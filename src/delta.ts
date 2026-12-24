@@ -81,13 +81,18 @@ export function runDelta(outDir: string, repo: string, opts: { base?: string; st
   }
 
   const spec: DiffSpec = opts.staged ? { staged: true } : { mergeBase: base.mergeBase };
-  let files = diffFiles(repo, spec);
+  // A diff git could not read is not an empty one.
+  let failed: string | undefined;
+  const onError = (e: string): void => void (failed ??= e);
+  let files = diffFiles(repo, spec, onError);
+  const hunks = diffHunks(repo, spec, onError);
   if (!opts.staged) {
     const known = new Set(files.map((f) => f.path));
-    for (const u of untrackedFiles(repo)) {
+    for (const u of untrackedFiles(repo, onError)) {
       if (!known.has(u)) files.push({ path: u, status: "added" });
     }
   }
+  if (failed !== undefined) return { error: `the changes could not be read — ${failed}` };
   // The index dir itself may live inside the repo — its churn is not a change.
   const outRel = relative(repo, outDir);
   if (!isAbsolute(outRel) && !outRel.startsWith("..")) {
@@ -165,7 +170,7 @@ export function runDelta(outDir: string, repo: string, opts: { base?: string; st
     }
   }
 
-  const res = computeDelta(graph, symbols, { files, hunks: diffHunks(repo, spec), base, notes }, opts.depth ?? DEFAULT_DEPTH);
+  const res = computeDelta(graph, symbols, { files, hunks, base, notes }, opts.depth ?? DEFAULT_DEPTH);
   // The engine says "symbol index missing" because it cannot know what the
   // consumer calls that artifact. For an ultraindex user it has a filename and
   // a fix, so restore the actionable wording rather than passing the generic

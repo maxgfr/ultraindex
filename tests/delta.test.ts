@@ -366,6 +366,16 @@ describe.skipIf(!have("git"))("runDelta — git integration", () => {
     expect(res.changes.map((c) => c.path)).toEqual(["src/a.ts"]);
   });
 
+  it("fails when git cannot read the diff, instead of reporting no change", () => {
+    const repo = makeRepo();
+    const out = build(repo);
+    writeFileSync(join(repo, ".git", "index"), "damaged");
+    for (const opts of [{ base: "main" }, { staged: true }]) {
+      const res = runDelta(out, repo, opts);
+      expect("error" in res && res.error).toMatch(/could not be read/);
+    }
+  });
+
   it("reports the error contracts: bad base, not a repo", () => {
     const repo = makeRepo();
     const out = build(repo);

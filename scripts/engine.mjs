@@ -32972,13 +32972,17 @@ function runDelta(outDir, repo, opts) {
     base = { ref: r.ref, mergeBase: r.mergeBase, staged: false };
   }
   const spec = opts.staged ? { staged: true } : { mergeBase: base.mergeBase };
-  let files = diffFiles(repo, spec);
+  let failed2;
+  const onError = (e) => void (failed2 ??= e);
+  let files = diffFiles(repo, spec, onError);
+  const hunks = diffHunks(repo, spec, onError);
   if (!opts.staged) {
     const known = new Set(files.map((f) => f.path));
-    for (const u of untrackedFiles(repo)) {
+    for (const u of untrackedFiles(repo, onError)) {
       if (!known.has(u)) files.push({ path: u, status: "added" });
     }
   }
+  if (failed2 !== void 0) return { error: `the changes could not be read \u2014 ${failed2}` };
   const outRel = relative12(repo, outDir);
   if (!isAbsolute13(outRel) && !outRel.startsWith("..")) {
     const prefix = outRel.replace(/\/+$/, "") + "/";
@@ -33031,7 +33035,7 @@ function runDelta(outDir, repo, opts) {
       );
     }
   }
-  const res = computeDelta(graph, symbols, { files, hunks: diffHunks(repo, spec), base, notes }, opts.depth ?? DEFAULT_DEPTH);
+  const res = computeDelta(graph, symbols, { files, hunks, base, notes }, opts.depth ?? DEFAULT_DEPTH);
   const decorated = withEntries(res);
   return {
     ...decorated,
