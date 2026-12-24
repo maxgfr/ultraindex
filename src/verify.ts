@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, statSync, unlinkSync,
 import { basename, dirname, join, resolve } from "node:path";
 import type { ClaimEvidencePair, Verdict, VerdictKind, VerifyResult } from "./types.js";
 import { fencedLines, parseCitations, type Citation } from "./cite.js";
-import { shortHash } from "./engine.js";
+import { readText, shortHash } from "./engine.js";
 
 // Bounds the verification loop (claim↔citation pairs adjudicated per run).
 export const VERIFY_MAX = 40;
@@ -143,13 +143,8 @@ const EXCERPT_MAX = 800;
 // Read the cited excerpt from the repo: the lines [start..end] of the cited
 // file (or the file head when no range), capped. The digest a skeptic reads.
 function readExcerpt(repo: string, c: Citation): string {
-  let full: string;
-  try {
-    full = readFileSync(join(repo, c.path), "utf8");
-  } catch {
-    return "";
-  }
-  const lines = full.split("\n");
+  // The indexer's reader: another encoding read as UTF-8 turns every accent into the same mark.
+  const lines = readText(join(repo, c.path)).split("\n");
   if (c.start === undefined) return lines.slice(0, 40).join("\n").slice(0, EXCERPT_MAX).trim();
   const s = Math.max(1, c.start) - 1;
   const e = Math.max(c.start, c.end ?? c.start);

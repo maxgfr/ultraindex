@@ -62,6 +62,19 @@ describe("complete semantic verification", () => {
     expect(checkAnswer(out, answer, { semantic: true, complete: true }).ok).toBe(true);
     expect(() => applyVerdicts(repo, [files[0]!,files[0]!])).toThrow(/duplicate/i);
   });
+  it("sees a change in a source that is not UTF-8", () => {
+    const { repo, out, answer } = fixture();
+    const source = (text: string) => writeFileSync(join(repo, "src/many.ts"), Buffer.from(text, "latin1"));
+    source("export const drink = 'caf\u00e9';\n");
+    runBuild({ repo, out, mermaid: false, json: false }, "2026-01-01T00:00:00.000Z");
+    writeFileSync(answer, "The exported drink is a coffee [src/many.ts:1].");
+    const { pairs } = runVerify(answer, repo, { complete: true });
+    expect(pairs[0]?.digest).toContain("caf\u00e9");
+    adjudicate(repo, pairs);
+    expect(checkAnswer(out, answer, { semantic: true, complete: true }).ok).toBe(true);
+    source("export const drink = 'caf\u00e8';\n");
+    expect(checkAnswer(out, answer, { semantic: true, complete: true }).ok).toBe(false);
+  });
   it("rejects conflicting or invalid batching bounds", () => {
     const { repo, answer } = fixture();
     expect(() => runVerify(answer, repo, { complete: true, maxVerify: 1 })).toThrow();

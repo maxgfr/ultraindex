@@ -32562,13 +32562,7 @@ function claimPairs(text) {
 }
 var EXCERPT_MAX = 800;
 function readExcerpt(repo, c2) {
-  let full;
-  try {
-    full = readFileSync24(join41(repo, c2.path), "utf8");
-  } catch {
-    return "";
-  }
-  const lines = full.split("\n");
+  const lines = readText(join41(repo, c2.path)).split("\n");
   if (c2.start === void 0) return lines.slice(0, 40).join("\n").slice(0, EXCERPT_MAX).trim();
   const s = Math.max(1, c2.start) - 1;
   const e = Math.max(c2.start, c2.end ?? c2.start);
